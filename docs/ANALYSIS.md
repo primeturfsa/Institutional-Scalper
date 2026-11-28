@@ -48,3 +48,14 @@ Gold, 0.01 lot ≈ $1 per $1 move. With M5 ATR ≈ $2-4 and stop 0.8-3 ATR, one 
 * Not compiled or backtested: no MT5/TradingView available here and no tick data. Everything above is design + code, **unverified**.
 * SniperGold's order blocks / FVG entry zones and EQH/EQL are *not* ported (entry is at market after CHoCH, with the sweep extreme as stop). Add as a v2 filter only if the v1 backtest supports it.
 * No news filter (calendar not available in the tester); avoid high-impact news manually.
+
+## First tester run (XAUUSD M5, 2026.01.01-11.10, $300, default `.set`)
+Compiled and ran. Net +12.66 (+4.2%), PF 1.35, max equity DD 5.84%, **18 trades in 10 months**.
+* 5 trades hit TP2 (~+9.4 each, +47.0), 6 were break-even scratches (+0.2..0.3), 7 hit SL (-5.15 avg, -36.05).
+* **Sample is far too small to judge** (need >=100 trades). Z-score/Sharpe in this report are noise.
+* Every winning-side score was exactly 65 = trend 30 + sweep 15 + CHoCH 20. The breakout (20) and flow (15) analysts never added points: a sweep+CHoCH reversal happens inside the H1 range, so it rarely coincides with a close beyond the previous H1 high. In this config the rule is effectively "HTF trend + sweep + CHoCH".
+* 0.01 lot cannot be split, so "partial at TP1" did nothing; only the BE move happened, converting 1/3 of trades to scratches.
+* Real risk was ~1.7% per loss (min-lot override, cap 2%), not the 0.5% input. On $300 that is the floor.
+* Shorts 12 trades/75% win vs longs 6/33%: gold fell ~5200 -> ~4000 in the window; not significant.
+
+v1.01 changes: `InpBreakEvenAtTP1` toggle (A/B), partial/BE acts once per position, and a **signal funnel** printed in the Journal on deinit (bars -> HTF aligned -> sweep+CHoCH -> score -> bias -> P/D -> fresh -> gate -> executed) so the binding filter is measured, not guessed.

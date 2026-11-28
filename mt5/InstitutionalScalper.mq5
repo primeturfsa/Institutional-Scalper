@@ -64,7 +64,8 @@ input double InpMinSL_ATR        = 0.8;         // floor for stop distance
 input double InpMaxSL_ATR        = 3.0;         // skip trade if structural stop is wider (anti-chase)
 input double InpTP1_R            = 1.0;         // partial + break-even at this R
 input double InpTP2_R            = 2.0;         // final target in R
-input double InpPartialPct       = 50.0;        // % closed at TP1 (0 = no partial)
+input double InpPartialPct       = 50.0;        // % closed at TP1 (0 = no partial; 0.01-lot positions cannot be split)
+input bool   InpBreakEvenAtTP1   = true;        // move SL to break-even at TP1 (A/B test this: it turned 6 of 18 trades into scratches)
 input double InpBEOffsetPoints   = 0;           // extra points beyond entry+spread when moving to BE
 input double InpTrailATR         = 0.0;         // ATR trail after TP1 (0 = off)
 
@@ -110,6 +111,8 @@ datetime g_lastSweepTraded = 0;
 datetime g_lastEntryBar = 0;
 double   g_peakEquity = 0;
 string   g_status = "init";
+//--- signal funnel (printed on deinit) - shows which filter is the bottleneck
+int f_bars=0, f_alignBull=0, f_alignBear=0, f_seqBull=0, f_seqBear=0, f_score=0, f_seq=0, f_bias=0, f_pd=0, f_new=0, f_gate=0, f_exec=0;
 
 struct Seq
 {
@@ -161,6 +164,8 @@ void OnDeinit(const int reason)
    IndicatorRelease(hEmaF_Mid);  IndicatorRelease(hEmaS_Mid);
    IndicatorRelease(hATR);
    Comment("");
+   PrintFormat("FUNNEL bars=%d | HTF aligned up/down=%d/%d | sweep+CHoCH bull/bear=%d/%d | score ok=%d -> sequence ok=%d -> bias ok=%d -> P/D ok=%d -> fresh sweep=%d -> gate ok=%d -> executed=%d",
+               f_bars, f_alignBull, f_alignBear, f_seqBull, f_seqBear, f_score, f_seq, f_bias, f_pd, f_new, f_gate, f_exec);
 }
 
 //+------------------------------------------------------------------+
@@ -508,6 +513,12 @@ void OnNewBar()
    bool discountOK = (r[1].close <= mid + InpPDTolerance * rng);
    bool premiumOK  = (r[1].close >= mid - InpPDTolerance * rng);
 
+   f_bars++;
+   if(tBias > 0 && tMid > 0) f_alignBull++;
+   if(tBias < 0 && tMid < 0) f_alignBear++;
+   if(sb.sweep && sb.choch) f_seqBull++;
+   if(ss.sweep && ss.choch) f_seqBear++;
+
    int dir = 0;
    if(bull >= InpMinScore && bull - bear >= InpMinGap) dir = 1;
    else if(bear >= InpMinScore && bear - bull >= InpMinGap) dir = -1;
@@ -517,22 +528,29 @@ void OnNewBar()
    else
    {
       Seq q = dir > 0 ? sb : ss;
+      f_score++;
       if(InpRequireSequence && !(q.sweep && q.choch)) why = "sweep->CHoCH sequence missing";
+      else if((f_seq++) < 0) why = "";
       else if(InpRequireBiasAlign && ((dir > 0 && tBias <= 0) || (dir < 0 && tBias >= 0))) why = "against Bias TF";
+      else if((f_bias++) < 0) why = "";
       else if(InpUsePremiumDiscount && dir > 0 && !discountOK) why = "buy in premium";
       else if(InpUsePremiumDiscount && dir < 0 && !premiumOK)  why = "sell in discount";
+      else if((f_pd++) < 0) why = "";
       else if(q.sweepTime == g_lastSweepTraded) why = "sweep already traded";
+      else if((f_new++) < 0) why = "";
       else
       {
          string gate = RiskGate(dir);
          if(gate != "") why = "RISK GATE: " + gate;
          else
          {
+            f_gate++;
             string tag = StringFormat("S%d/%d", bull, bear);
             if(OpenTrade(dir, q.extreme, atr, tag))
             {
                g_lastSweepTraded = q.sweepTime;
                g_lastEntryBar = r[0].time;
+               f_exec++;
                why = "ENTERED";
             }
             else why = "execution skipped";
@@ -547,6 +565,15 @@ void OnNewBar()
               "\nSweep bull/bear: ", sb.sweep, "/", ss.sweep, "  CHoCH: ", sb.choch, "/", ss.choch,
               "\nBreakout up/down: ", brkUp, "/", brkDn,
               "\nATR: ", DoubleToString(atr, _Digits), "  Spread(pts): ", SymbolInfoInteger(_Symbol, SYMBOL_SPREAD));
+}
+
+ulong g_partialDone[];
+bool PartialDone(ulong tk) { for(int i = 0; i < ArraySize(g_partialDone); i++) if(g_partialDone[i] == tk) return true; return false; }
+void MarkPartialDone(ulong tk)
+{
+   int n = ArraySize(g_partialDone);
+   if(n >= 200) { ArrayRemove(g_partialDone, 0, 100); n = ArraySize(g_partialDone); }
+   ArrayResize(g_partialDone, n + 1); g_partialDone[n] = tk;
 }
 
 //+------------------------------------------------------------------+
@@ -576,18 +603,22 @@ void ManagePositions()
       bool atBE = (sl > 0) && (buy ? sl >= open - _Point : sl <= open + _Point);
       double moved = buy ? px - open : open - px;
 
-      if(!atBE && moved >= R * InpTP1_R)
+      if(!atBE && moved >= R * InpTP1_R && !PartialDone(tk))
       {
+         MarkPartialDone(tk);   // act once per position even when break-even is disabled
          if(InpPartialPct > 0)
          {
             double pv = vol * InpPartialPct / 100.0;
             if(step > 0) pv = MathFloor(pv / step) * step;
             if(pv >= minV && vol - pv >= minV) trade.PositionClosePartial(tk, pv);
          }
-         double off = (ask - bid) + InpBEOffsetPoints * _Point;
-         double ns = NormalizeDouble(buy ? open + off : open - off, _Digits);
-         bool valid = buy ? (ns < bid - stopsLvl) : (ns > ask + stopsLvl);
-         if(valid) trade.PositionModify(tk, ns, tp);
+         if(InpBreakEvenAtTP1)
+         {
+            double off = (ask - bid) + InpBEOffsetPoints * _Point;
+            double ns = NormalizeDouble(buy ? open + off : open - off, _Digits);
+            bool valid = buy ? (ns < bid - stopsLvl) : (ns > ask + stopsLvl);
+            if(valid) trade.PositionModify(tk, ns, tp);
+         }
          continue;
       }
       if(atBE && InpTrailATR > 0)
