@@ -89,6 +89,7 @@ input double InpDailyLossPct     = 3.0;         // stop trading for the day at -
 input int    InpMaxConsecLosses  = 3;
 input int    InpPauseHours       = 4;           // pause after consecutive losses
 input double InpMaxEquityDDPct   = 20.0;        // block entries if equity < peak by this %
+input int    InpDDPauseHours     = 72;          // lock duration; peak is re-baselined afterwards
 
 input group "=== REFLECTION (self-throttle) ==="
 input bool   InpUseReflection    = true;
@@ -110,6 +111,7 @@ datetime g_lastBar = 0;
 datetime g_lastSweepTraded = 0;
 datetime g_lastEntryBar = 0;
 double   g_peakEquity = 0;
+datetime g_ddLockUntil = 0;
 string   g_status = "init";
 //--- signal funnel (printed on deinit) - shows which filter is the bottleneck
 int f_bars=0, f_alignBull=0, f_alignBear=0, f_seqBull=0, f_seqBear=0, f_score=0, f_seq=0, f_bias=0, f_pd=0, f_new=0, f_gate=0, f_exec=0;
@@ -337,8 +339,17 @@ string RiskGate(int dir)
    }
 
    double eq = AccountInfoDouble(ACCOUNT_EQUITY);
+   if(g_ddLockUntil > 0)
+   {
+      if(TimeCurrent() < g_ddLockUntil) return "equity DD lock";
+      g_peakEquity = eq; g_ddLockUntil = 0;          // re-baseline after the pause
+   }
    if(eq > g_peakEquity) g_peakEquity = eq;
-   if(g_peakEquity > 0 && eq < g_peakEquity * (1.0 - InpMaxEquityDDPct / 100.0)) return "equity DD limit";
+   if(g_peakEquity > 0 && eq < g_peakEquity * (1.0 - InpMaxEquityDDPct / 100.0))
+   {
+      g_ddLockUntil = TimeCurrent() + (datetime)InpDDPauseHours * 3600;
+      return "equity DD limit";
+   }
 
    RecentPos rp[];
    int n = LoadRecent(rp, MathMax(InpReflectTrades * 4, 40));
