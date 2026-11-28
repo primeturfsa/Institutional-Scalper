@@ -1,6 +1,6 @@
 ; EquityGuard defaults for the Guardian Plan (GBPUSD, 0.01 lot, ~$1000). Attach EquityGuard to ANY chart on the same account.
-; InpMagic: the Guardian reports show MagicNumber=58175 (12345 in the first one). Use the magic number your Guardian actually trades with, or 0 for all positions.
-InpMagic=0
+; InpMagic=58175 is the MagicNumber in your Guardian .set (saved 2026.11.28). Use 0 to guard every position on the account.
+InpMagic=58175
 InpSymbol=
 InpMaxPosLossPct=3.0
 InpMaxHoldHours=0
