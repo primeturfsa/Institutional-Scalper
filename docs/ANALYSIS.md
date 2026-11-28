@@ -109,3 +109,17 @@ Symbol spec: 0.01 min lot, tick value $1 per 0.01 tick per lot (0.01 lot = $1 pe
 Tester runs on the same 61 trades: $1000 @ 0.5% risk -> +199 (PF 1.39); $1000 @ 25% risk -> -872 (PF 0.81, ended ~$128); $100 @ 21% risk -> +29.57 but 92% equity drawdown. Simulator ($1000, lot-sized): 5% -> $1,532, 10% -> $1,567, 16.5% -> $626, 25% -> $152.
 Expected log-growth per trade g(f) = p*ln(1+3f) + (1-p)*ln(1-f), p = 19/61: peaks near f ~ 8% (Kelly = p - q/3 = 0.08), is ~0 at f ~ 16.5%, and **negative above ~17%**. At >= 17% risk per trade the strategy loses money in expectation even if the in-sample edge is real, so high-risk settings are not "more profit with more risk"; they are ruin with a lucky-path exception. Sensible range for this edge, if it is real: 0.5-5% per trade.
 * Two exports labelled "older" (`...mM58.csv`, `...mM5.9.csv`) were byte-identical to the original 100,000-bar file (2025-07-02 -> 2026-11-27). Out-of-sample testing is still pending.
+
+## Out-of-sample test (2024-01-15 -> 2025-07-01, never used for tuning; candidate settings unchanged)
+Data: broker M5 export 2024-01-02 -> 2026-11-27 (206,636 bars, overlap with earlier file identical). Pass bar fixed in advance: PF >= 1.2 over >= 60 trades and no quarter worse than -8% of the account.
+| Settings | Window | Trades | Win % | avg R | PF (R) | net R | max DD @0.5% |
+|---|---|---|---|---|---|---|---|
+| Candidate (TP 3R, 12-17, BE off) | **out-of-sample** | 95 | 28% | +0.14 | **1.19** | +13 | 6.4% |
+| Candidate | in-sample (2025-07 -> 2026-11) | 106 | 33% | +0.32 | 1.48 | +34 | 5.9% |
+| Default (TP 2R, 7-20) | out-of-sample | 175 | 31% | -0.06 | 0.92 | -10 | 11.5% |
+| TP 3R, 7-20 | out-of-sample | 166 | 23% | -0.06 | 0.92 | -10 | 12.3% |
+* Candidate OOS quarters (% of account at 0.5% risk): +2.0, -3.0, -0.5, +2.5, +5.0, +0.5. No quarter worse than -3% (drawdown criterion met).
+* **PF 1.191 misses the 1.2 bar by 0.009: borderline, strictly a fail.** Bootstrap of the OOS trades: PF 5/50/95% = 0.80 / 1.19 / 1.67; P(avg R > 0) = 78%; P(PF >= 1.2) = 44%. Std. error of avg R = 0.19 (0.7 sigma). All 201 trades: avg R +0.23, t = 1.8.
+* Edge shrank from +0.32R (in-sample) to +0.14R (OOS) as expected for a tuned setting. Only the 12-17 server-hour window stayed positive OOS; the same 3R target over 7-20 and the default settings were negative OOS, so the hour filter does the work (possible NY-open effect, or luck).
+* Money at stake: at 0.5% risk OOS = x1.06 (+6% in 17.5 months), in-sample x1.18; at 2% risk x1.22 / x1.83 with 24% / 22% drawdowns; at 5% risk x1.33 / x3.49 with 53% / 47% drawdowns.
+* Verdict: weak, positive but not statistically distinguishable from zero. Estimated chance the edge is real ~45%. Not a basis for live money; demo forward test only.
