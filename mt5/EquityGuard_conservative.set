@@ -1,16 +1,22 @@
-; EquityGuard CONSERVATIVE profile for the Guardian Plan (magic 58175). Use with the Guardian at 0.01 lot on ~$1000 (as in the tester reports).
-; Replay of the Guardian's 344 real 2026 trades: unguarded +20.7% / 21.3% max equity drawdown; with this profile +18.7% / 6.4% (two daily-loss stops fired).
-; Per-position cap is OFF on purpose: the Guardian's profit comes from holding many positions through dips (up to 31 open at once in March); closing them
-; one by one at a cap (2-6%) realised losses that otherwise recovered and cost about half the profit. The account-level stops do the protecting.
+; EquityGuard CONSERVATIVE (insurance) profile for the Guardian Plan (magic 58175), corrected after fixing a bug in my replay tool.
+; Replay of the Guardian's real 2024-2026 trades ($1000, 0.01 lot): 20% equity-drawdown stop with 72 h lock fired once in 2.6 years and cut the
+; drawdown 41.8% -> 30.9% (result -14.0% -> -8.2%); on the fitted 2026 trades it never fires (+23.0%). Tighter stops (8%/3%, 15%/5%) made results WORSE.
+; The Guardian never held more than 3 positions at once, so no position-count cap is needed; per-position loss caps and hard stops also made results worse.
+; News lock (experimental, live/demo only): closes positions opened from 2 h before to 6 h after Fed/BoE rate decisions, NFP and Fed chair speeches.
 InpMagic=58175
 InpSymbol=
 InpMaxPosLossPct=0.0
 InpMaxHoldHours=0
-InpMaxDDPct=8.0
-InpDailyLossPct=3.0
+InpMaxDDPct=20.0
+InpDailyLossPct=10.0
 InpDailyProfitPct=0.0
-InpLockHours=24
+InpLockHours=72
 InpDeletePending=true
+InpNewsLock=true
+InpNewsBeforeMin=120
+InpNewsAfterMin=360
+InpNewsKeywords=Interest Rate Decision;Nonfarm Payrolls;Powell;Jackson Hole
+InpNewsCurrencies=USD;GBP
 InpTestMode=false
 InpDeviationPoints=50
 InpAlert=true

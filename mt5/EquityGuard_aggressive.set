@@ -1,15 +1,19 @@
-; EquityGuard AGGRESSIVE profile for the Guardian Plan (magic 58175). Use with the Guardian at 0.01 lot on ~$300 (about 3x the conservative lot per dollar).
-; Replay of the Guardian's real 2026 trades at $300: unguarded +69% / 54.7% max equity drawdown; with this profile +54.5% / 23.0% (two daily-loss stops).
-; Not suitable for $100 with 0.02 lot: the same profile fired 26 daily stops there and ended -15%. No per-position cap (see the conservative file).
+; EquityGuard AGGRESSIVE profile for the Guardian Plan (magic 58175): a hard floor only. 50% equity-drawdown stop never fired on the Guardian's 2024-2026 trades
+; (so results equal the unguarded run) but ends the account-killer scenario. Use with higher lots at your own risk: the Guardian's own edge is period-fitted.
 InpMagic=58175
 InpSymbol=
 InpMaxPosLossPct=0.0
 InpMaxHoldHours=0
-InpMaxDDPct=30.0
-InpDailyLossPct=10.0
+InpMaxDDPct=50.0
+InpDailyLossPct=25.0
 InpDailyProfitPct=0.0
-InpLockHours=8
+InpLockHours=72
 InpDeletePending=true
+InpNewsLock=false
+InpNewsBeforeMin=120
+InpNewsAfterMin=360
+InpNewsKeywords=Interest Rate Decision;Nonfarm Payrolls;Powell;Jackson Hole
+InpNewsCurrencies=USD;GBP
 InpTestMode=false
 InpDeviationPoints=50
 InpAlert=true

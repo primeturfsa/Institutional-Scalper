@@ -27,11 +27,11 @@ def replay(pos, bars, balance=1000.0, cap_pct=None, dd_pct=None, daily_pct=None,
             lock_until = None
             eq0 = bal + sum(((c[j] - p[k]['px']) if p[k]['d'] > 0 else (p[k]['px'] - c[j] - sp[j])) * p[k]['vol'] * 1e5 * lot_scale for k in openp)
             peak = eq0; dayStart = eq0
-        for k in closes.get(j, []):
-            if k in openp: bal += (p[k]['pnl'] + p[k]['swap']) * lot_scale; del openp[k]
-        for k in opens.get(j, []):
+        for k in opens.get(j, []):   # opens first: a position can open and close inside the same bar
             if (lock_until is not None and now < lock_until) or (max_pos and len(openp) >= max_pos): skipped.add(k); stats['skipped'] += 1
             else: openp[k] = True
+        for k in closes.get(j, []):
+            if k in openp: bal += (p[k]['pnl'] + p[k]['swap']) * lot_scale; del openp[k]
         # per-position cap (intrabar worst)
         if cap_pct:
             for k in list(openp):

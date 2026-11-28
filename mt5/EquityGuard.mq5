@@ -20,7 +20,7 @@
 //|  use a dedicated account or set InpMagic to the Guardian's magic. |
 //+------------------------------------------------------------------+
 #property copyright "Institutional-Scalper"
-#property version   "1.02"
+#property version   "1.03"
 #property strict
 
 #include <Trade\Trade.mqh>
@@ -40,6 +40,13 @@ input double InpDailyProfitPct   = 0.0;    // equity above day-start by x% -> cl
 input int    InpLockHours        = 24;     // lock length in hours (0 = until next server midnight)
 input bool   InpDeletePending    = true;   // also delete pending orders on a trigger / while locked
 
+input group "=== NEWS LOCK (live/demo only: the tester has no economic calendar) ==="
+input bool   InpNewsLock         = false;  // close any in-scope position opened inside a news window (blocks new entries around big events)
+input int    InpNewsBeforeMin    = 120;    // window starts this many minutes before the event
+input int    InpNewsAfterMin     = 360;    // window ends this many minutes after the event
+input string InpNewsKeywords     = "Interest Rate Decision;Nonfarm Payrolls;Powell;Jackson Hole";  // event-name substrings (high importance only)
+input string InpNewsCurrencies   = "USD;GBP";
+
 input group "=== TESTER SELF-TEST (only works in the Strategy Tester) ==="
 input bool   InpTestMode         = false;  // opens a 0.01-lot BUY with no stop every InpTestEveryMin minutes so you can watch the guard act
 input int    InpTestEveryMin     = 60;
@@ -56,6 +63,9 @@ double   g_peak = 0, g_dayStart = 0;
 datetime g_lockUntil = 0;
 int      g_dayKey = 0;
 datetime g_lastTest = 0;
+datetime g_news[];
+datetime g_newsLoad = 0;
+bool     g_inNews = false;
 datetime g_lastCheck = 0;
 datetime g_lastSave = 0;
 string   g_lastReason = "-";
@@ -174,6 +184,61 @@ void Trigger(string reason)
 }
 
 //+------------------------------------------------------------------+
+bool KeywordMatch(string name)
+{
+   string lo = name; StringToLower(lo);
+   string parts[]; int n = StringSplit(InpNewsKeywords, ';', parts);
+   for(int i = 0; i < n; i++)
+   {
+      string k = parts[i]; StringTrimLeft(k); StringTrimRight(k); StringToLower(k);
+      if(k != "" && StringFind(lo, k) >= 0) return true;
+   }
+   return false;
+}
+
+void LoadNews()
+{
+   datetime now = TimeTradeServer();
+   ArrayResize(g_news, 0);
+   string cur[]; int nc = StringSplit(InpNewsCurrencies, ';', cur);
+   for(int c = 0; c < nc; c++)
+   {
+      string cc = cur[c]; StringTrimLeft(cc); StringTrimRight(cc);
+      if(cc == "") continue;
+      MqlCalendarValue vals[];
+      if(!CalendarValueHistory(vals, now - 86400, now + 3 * 86400, NULL, cc)) continue;
+      for(int i = 0; i < ArraySize(vals); i++)
+      {
+         MqlCalendarEvent ev;
+         if(!CalendarEventById(vals[i].event_id, ev)) continue;
+         if(ev.importance != CALENDAR_IMPORTANCE_HIGH) continue;
+         if(!KeywordMatch(ev.name)) continue;
+         int m = ArraySize(g_news); ArrayResize(g_news, m + 1); g_news[m] = vals[i].time;
+      }
+   }
+   g_newsLoad = now;
+}
+
+void NewsLock()
+{
+   g_inNews = false;
+   if(!InpNewsLock || MQLInfoInteger(MQL_TESTER)) return;
+   datetime now = TimeTradeServer();
+   if(g_newsLoad == 0 || now - g_newsLoad >= 3600) LoadNews();
+   datetime ws = 0;
+   for(int i = 0; i < ArraySize(g_news); i++)
+      if(now >= g_news[i] - (datetime)InpNewsBeforeMin * 60 && now <= g_news[i] + (datetime)InpNewsAfterMin * 60)
+      { ws = g_news[i] - (datetime)InpNewsBeforeMin * 60; g_inNews = true; break; }
+   if(!g_inNews) return;
+   for(int i = PositionsTotal() - 1; i >= 0; i--)
+   {
+      ulong tk = PositionGetTicket(i);
+      if(tk == 0 || !InScope()) continue;
+      if((datetime)PositionGetInteger(POSITION_TIME) >= ws)
+         if(trade.PositionClose(tk)) Print("EquityGuard: news lock closed new position #", tk);
+   }
+}
+
 void SelfTest()
 {
    if(!InpTestMode || !MQLInfoInteger(MQL_TESTER)) return;
@@ -213,6 +278,8 @@ void Check()
 
    if(eq > g_peak) { g_peak = eq; if(now - g_lastSave >= 60) { Save(); g_lastSave = now; } }
 
+   NewsLock();
+
    // per-position protection
    for(int i = PositionsTotal() - 1; i >= 0; i--)
    {
@@ -242,11 +309,11 @@ void Dash(double eq, bool locked)
 {
    double dd = (g_peak > 0) ? 100.0 * (g_peak - eq) / g_peak : 0;
    double dpl = (g_dayStart > 0) ? 100.0 * (eq - g_dayStart) / g_dayStart : 0;
-   Comment("EquityGuard v1.02   ", locked ? "** LOCKED until " + TimeToString(g_lockUntil) + " **" : "armed",
+   Comment("EquityGuard v1.03   ", locked ? "** LOCKED until " + TimeToString(g_lockUntil) + " **" : "armed",
            "\nScope: magic ", InpMagic == 0 ? "ALL" : (string)InpMagic, "  symbol ", InpSymbol == "" ? "ALL" : InpSymbol,
            "\nEquity ", DoubleToString(eq, 2), "   peak ", DoubleToString(g_peak, 2), "   drawdown ", DoubleToString(dd, 1), "% / limit ", DoubleToString(InpMaxDDPct, 1), "%",
            "\nToday ", DoubleToString(dpl, 2), "% / limit -", DoubleToString(InpDailyLossPct, 1), "%",
            "\nPer-position loss cap ", DoubleToString(InpMaxPosLossPct, 1), "% of balance   max hold ", InpMaxHoldHours, "h",
-           "\nLast trigger: ", g_lastReason);
+           "\nNews lock: ", InpNewsLock ? (g_inNews ? "IN WINDOW" : "armed") : "off", "\nLast trigger: ", g_lastReason);
 }
 //+------------------------------------------------------------------+
