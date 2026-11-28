@@ -48,3 +48,27 @@ Gold, 0.01 lot ≈ $1 per $1 move. With M5 ATR ≈ $2-4 and stop 0.8-3 ATR, one 
 * Not compiled or backtested: no MT5/TradingView available here and no tick data. Everything above is design + code, **unverified**.
 * SniperGold's order blocks / FVG entry zones and EQH/EQL are *not* ported (entry is at market after CHoCH, with the sweep extreme as stop). Add as a v2 filter only if the v1 backtest supports it.
 * No news filter (calendar not available in the tester); avoid high-impact news manually.
+
+## First tester run (XAUUSD M5, 2026.01.01-11.10, $300, default `.set`)
+Compiled and ran. Net +12.66 (+4.2%), PF 1.35, max equity DD 5.84%, **18 trades in 10 months**.
+* 5 trades hit TP2 (~+9.4 each, +47.0), 6 were break-even scratches (+0.2..0.3), 7 hit SL (-5.15 avg, -36.05).
+* **Sample is far too small to judge** (need >=100 trades). Z-score/Sharpe in this report are noise.
+* Every winning-side score was exactly 65 = trend 30 + sweep 15 + CHoCH 20. The breakout (20) and flow (15) analysts never added points: a sweep+CHoCH reversal happens inside the H1 range, so it rarely coincides with a close beyond the previous H1 high. In this config the rule is effectively "HTF trend + sweep + CHoCH".
+* 0.01 lot cannot be split, so "partial at TP1" did nothing; only the BE move happened, converting 1/3 of trades to scratches.
+* Real risk was ~1.7% per loss (min-lot override, cap 2%), not the 0.5% input. On $300 that is the floor.
+* Shorts 12 trades/75% win vs longs 6/33%: gold fell ~5200 -> ~4000 in the window; not significant.
+
+v1.01 changes: `InpBreakEvenAtTP1` toggle (A/B), partial/BE acts once per position, and a **signal funnel** printed in the Journal on deinit (bars -> HTF aligned -> sweep+CHoCH -> score -> bias -> P/D -> fresh -> gate -> executed) so the binding filter is measured, not guessed.
+
+## Offline simulation on 17 months of XAUUSD M5 (tools/sim.py, 2025-07-02 -> 2026-11-27)
+Simulator reproduces 17/18 of the tester's entries and their outcomes, so structure results transfer. Constant spread 0.25, SL-first inside a bar, risk-% sizing (0.5%) so the 0.01-lot floor does not distort results.
+
+* **Default v1.01 settings: ~190 trades, expectancy ~0R (PF ~1.0), last 40% slightly negative.** The +4% from the 18-trade tester run was noise.
+* The 18-trade sample was small because of my own gates: stop > 3 ATR (544 skips) and min-lot risk > 2% of $300 (302 skips), not because signals are rare (sweep+CHoCH present on ~39% of bars).
+* Bug fixed: the equity-DD lock never released (peak never reset). Now locks 72h then re-baselines.
+* Sweep (48 combos: TP 1/1.5/2/3R x P/D on/off x bias on/off x hours 7-20/7-12/12-17; BE off). Fit on first 60%, checked on last 40%:
+  * Best: **TP 3R, hours 12-17 server, P/D on, bias on**: train +0.44R (n=64), test +0.20R (n=40).
+  * Least-fitted positive on both halves: TP 3R with default hours 7-20: +0.13R (n=120) / +0.07R (n=71).
+  * Higher TP and the 12-17 window help on both halves; shorter TP (1-1.5R) is negative on test.
+  * Caveats: 48 combos tested (selection bias), test n=40-71, constant spread, bar data. Treat as a hypothesis for forward testing, not an edge.
+* Account size: 0.01 lot risks ~$4-6 per stop on gold; 0.5% risk needs ~$1000. On $300 the 2% cap skips wide-stop setups.
