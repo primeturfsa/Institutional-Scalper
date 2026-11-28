@@ -72,3 +72,11 @@ Simulator reproduces 17/18 of the tester's entries and their outcomes, so struct
   * Higher TP and the 12-17 window help on both halves; shorter TP (1-1.5R) is negative on test.
   * Caveats: 48 combos tested (selection bias), test n=40-71, constant spread, bar data. Treat as a hypothesis for forward testing, not an edge.
 * Account size: 0.01 lot risks ~$4-6 per stop on gold; 0.5% risk needs ~$1000. On $300 the 2% cap skips wide-stop setups.
+
+## Candidate run in the MT5 tester (v1.02, TP 3R, hours 12-17, BE off, $300)
+5 trades, +32.75, PF 4.95 (3 TP, 2 SL). **The simulator reproduces all 5 entries and the P/L to within $0.02**, so the sim is verified against the tester twice.
+* The tester's data ends ~2026-07-21 (40,107 M5 bars) although the CSV runs to 2026-11-27, so the tester never saw Aug-Nov. In the sim, Aug-Nov added 8 trades (2 wins, 6 losses): flat.
+* 5 trades prove nothing. Larger picture (sim, full 17 months, 3R / 12-17 / BE off):
+  * $1000 account, 0.01 lot floor, 2% cap: 101 trades, +$330, PF(R) 1.59; first 60% +0.48R/trade, last 40% +0.23R/trade.
+  * 0.5%-risk model: 104 trades, avgR +0.35 (std. error ~0.19, i.e. ~1.8 sigma BEFORE correcting for the 48-combination search). Quarterly R: +19, +5, -2, +11, -3, +6 (most profit came in the first quarter).
+  * Expect ~35% win rate, a 3R winner every ~3 trades, and long losing streaks. Not proven; forward test on demo.
