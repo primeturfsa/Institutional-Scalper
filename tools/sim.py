@@ -84,7 +84,8 @@ def run(df, P):
                 return True, ch, ex, t[j]
         return False, False, 0.0, None
 
-    spr = P['spread']
+    SPR = P['spread'] if hasattr(P['spread'], '__len__') else None
+    spr = P['spread'] if SPR is None else 0.25
     trades = []
     pos = None
     last_sweep = None; last_entry_i = -10**9
@@ -95,6 +96,7 @@ def run(df, P):
     start = P['warmup']
     for i in range(start, n - 2):
         T = pd.Timestamp(t[i + 1])
+        if SPR is not None: spr = float(SPR[i])
         # --- manage open position on bar i (index i is the bar that just closed)
         if pos is not None:
             d = pos['dir']; k = i
@@ -186,6 +188,7 @@ def run(df, P):
             if len(same) >= P['reflect_n'] and sum(p for _, p in same) < 0 and (T - same[-1][0]) < pd.Timedelta(hours=P['reflect_pause']): continue
         funnel['gate'] += 1
         # --- execution at open of bar i+1
+        if SPR is not None: spr = float(SPR[i + 1])
         entry = o[i + 1] + (spr if d > 0 else 0.0)
         slp = q[2] - P['sl_buf'] * a if d > 0 else q[2] + P['sl_buf'] * a
         dist = abs(entry - slp)

@@ -98,3 +98,9 @@ Simulator reproduces 17/18 of the tester's entries and their outcomes, so struct
 * The simulator predicted 61 trades, +$226, PF 1.45, 19 wins, and +$201 / +$25 for the two sub-periods. EA and simulator agree on both the default and the candidate settings (trade counts identical).
 * Monthly P/L: +84, -62, -6, +3, +74, +62, +22, -20, -32, +20, +57. Two months below -30.
 * Caveat unchanged: the candidate settings were chosen on this same data (48-combination search), so this is in-sample. Average ~+0.27R/trade with a standard error of ~0.24 (about 1.1 sigma). **Next real test = out-of-sample data**: export XAUUSD.m M5 history from before 2025-07-02 (History Center, Max bars in chart raised to 1,000,000) and run the candidate unchanged; do not re-tune on it.
+
+## Real spreads (MT5 export with SPREAD column, symbol spec XAUUSD.m)
+Symbol spec: 0.01 min lot, tick value $1 per 0.01 tick per lot (0.01 lot = $1 per $1 move), no stops/freeze level, floating spread. Exported spread averages 26.7 points ($0.27; median 26, p99 36, max 60), flat across hours except hour 0 (32.6).
+* Simulator with the **real per-bar spreads** reproduces the tester within ~3%: default 113 trades / +72.9 / PF 1.08 (tester 113 / +70.62 / 1.08); candidate 61 trades / +202.9 / PF 1.40 (tester 61 / +199.34 / 1.39).
+* Cost sensitivity: median candidate stop is ~$11.5, so spread is ~2-3% of risk per trade. Scaling spreads 1.5x-2x left the result essentially unchanged (differences are path noise, +-$15); at 3x (~$0.80) trades fell to 56 and PF to 1.16. The edge, if real, is not a spread artefact at normal costs but gets thin if spreads triple (news/rollover).
+* The 2026-01-02 -> 2026-11-27 export contains no pre-2025-07 data: out-of-sample testing is still pending.
