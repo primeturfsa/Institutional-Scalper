@@ -80,3 +80,21 @@ Simulator reproduces 17/18 of the tester's entries and their outcomes, so struct
   * $1000 account, 0.01 lot floor, 2% cap: 101 trades, +$330, PF(R) 1.59; first 60% +0.48R/trade, last 40% +0.23R/trade.
   * 0.5%-risk model: 104 trades, avgR +0.35 (std. error ~0.19, i.e. ~1.8 sigma BEFORE correcting for the 48-combination search). Quarterly R: +19, +5, -2, +11, -3, +6 (most profit came in the first quarter).
   * Expect ~35% win rate, a 3R winner every ~3 trades, and long losing streaks. Not proven; forward test on demo.
+
+## Why the tester stopped on 2026-07-27 (and the "gaps" in the middle)
+* **Stop at the end:** the tester asked for 2026.01.01-2026.11.10 but reported **40,107 bars**. Counting the exported M5 CSV, exactly 40,107 bars lie between 2026-01-01 and 2026-07-27, so the tester's real-tick history ended on 2026-07-27 even though the chart/CSV had bars to 2026-11-27. Nothing in the EA stops trading there. Fix: request ticks/bars for the symbol again (Tools > Symbols > Bars/Ticks > Request), or test with "1 minute OHLC" modelling. After a history refresh the same test covered 2026.01.01-2026.11.27 (64,323 bars, 69.5M ticks).
+* **Gaps in the middle (Mar 17 -> Apr 8, Jun 25 -> Jul 13):** replayed in the simulator, no risk gate (cooldown, loss pause, reflection, DD lock, daily loss) blocked anything. There were simply no setups: most bars produced no score, the rest were removed by premium/discount, H4-trend alignment or missing sweep+CHoCH. The EA trades in clusters during trends and idles otherwise (~1 trade/week).
+
+## Full-period tester run (default inputs: TP 2R, hours 7-20, BE off, $1000, 2026-01-01 -> 2026-11-27)
+113 trades, **+70.62 (+7%)**, PF 1.08, equity DD 13.96%, 39 wins (34.5%), avg win +24.12 / avg loss -11.76, **longest losing streak 11** (-97.10). Monthly P/L: +53, -57, +80, -30, -57, +87, -5, -58, -33, +53, +41. Jan-Jul 27: 73 trades +78.6; Jul 28-Nov: 40 trades -4.2.
+* **The simulator matched this run: 113 trades, +70.5, PF 1.08.** (Third independent match.)
+* So the default settings are close to break-even, as predicted. The edge, if any, lives in the candidate settings, which are not yet confirmed on the full period in the tester.
+* Simulator prediction for 2026-01-01 -> 2026-11-27, $1000, 0.01 lot, BE off: candidate (TP 3R, hours 12-17) 61 trades, +$226, PF 1.45, 31% win rate; TP 3R only (hours 7-20) 107 trades, +$112, PF 1.12. The candidate uses settings chosen on the same data, so treat these as optimistic.
+
+**Next:** run the candidate `.set` in the tester on the full 2026-01-01 -> 2026-11-27 period; if the report is near 61 trades / +$226 / PF ~1.45, the simulator and EA agree on the candidate too. Then forward-test on demo.
+
+## Candidate settings, full-period tester run (TP 3R, hours 12-17, BE off, $1000, 2026-01-01 -> 2026-11-27)
+**61 trades, +199.34 (+19.9%), PF 1.39, equity DD 10.76%**, 19 wins (31%), avg win +37.27 / avg loss -12.11, longest losing streak 8 (-111.81). Jan-Jul 27: 38 trades +177.5; Jul 28-Nov: 23 trades +25.0.
+* The simulator predicted 61 trades, +$226, PF 1.45, 19 wins, and +$201 / +$25 for the two sub-periods. EA and simulator agree on both the default and the candidate settings (trade counts identical).
+* Monthly P/L: +84, -62, -6, +3, +74, +62, +22, -20, -32, +20, +57. Two months below -30.
+* Caveat unchanged: the candidate settings were chosen on this same data (48-combination search), so this is in-sample. Average ~+0.27R/trade with a standard error of ~0.24 (about 1.1 sigma). **Next real test = out-of-sample data**: export XAUUSD.m M5 history from before 2025-07-02 (History Center, Max bars in chart raised to 1,000,000) and run the candidate unchanged; do not re-tune on it.
