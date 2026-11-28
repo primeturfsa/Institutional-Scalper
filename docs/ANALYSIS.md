@@ -1,0 +1,50 @@
+# What your data says, and how the design responds
+
+## Account history (JustMarkets demo 2002197414, 398 positions, net +660.93, PF 1.33)
+| Bucket | Trades | Net | Win % | Avg win | Avg loss | Read |
+|---|---|---|---|---|---|---|
+| XAUUSD manual (SL+TP set) | 203 | +527 | 40% | 29.13 | -15.02 | The only real edge: ~1.9R winners, 40% hit rate. |
+| XAUUSD "SNIPING EA" | 75 | +127 | 97% | 2.18 | -16.05 | No stop on 74/75 trades, median hold 1 min. One -32 loss = 15 wins. Negative-skew; looks great until the tail arrives. |
+| BTCUSD | 112 | -14 | 16% | 5.33 | -1.17 | Tight SL=TP scalps, 2 min hold: spread eats it. |
+| EURUSD | 7 | +21 | 57% | | | Too small to judge. |
+
+SNIPING EA by server hour: 15-16h = +46.6 (36 trades), 17h = -21.4 (10 trades). Small sample, but it shows hour-of-day matters; the EA exposes session hours as inputs.
+
+## Strategy-tester runs
+* **Guardian Plan (GBPUSD M5, martingale x2, no SL):** 76% win rate, PF 0.53, -101.55 on 300, equity DD 55.6%, largest loss -125.87 vs average win 0.99. Classic martingale: many tiny wins, one account-threatening loss. **Not carried forward.**
+* **OHLCMTF Scalper (charts):** run 1 grows then swings violently; run 2 climbs 300 -> ~355 smoothly then drops to ~223 in the last few trades (the tail event). Both fit a high-win-rate / unbounded-loss profile.
+
+## Bugs found in OHLCMTF_Scalper v8.0 (fixed in the new EA)
+1. SL/TP are computed from the *previous bar's low/high* (`signal_price`) but the order is a market order at ask/bid, so the real stop/target distances are wrong (TP closer than intended; SL farther).
+2. Stops are 1% of price: on gold ≈ $40 per 0.01 lot, ~13% of a $300 account per loss. Not scaled to volatility.
+3. No magic-number/position cap: every new bar can stack another trade; the default H1/H4/D1 pair and the custom pair both fire.
+4. Break-even moves SL to exact open with no spread/offset and runs on every tick without a magic filter.
+5. No daily loss cap, spread filter, session filter or consecutive-loss stop.
+
+## TradingAgents (TauricResearch)
+The current repo README describes a research assistant (equity/macro/quant/risk specialist agents) that **does not place trades**; the bull/bear debate and trader code were not visible in what was readable here (the original design is arXiv 2412.20138, not read). So I borrowed the *architecture pattern*, as deterministic rules, not any code:
+analysts vote -> bull vs bear score -> risk-manager veto -> execution -> reflection on past outcomes.
+
+## Mapping
+| TradingAgents idea | Implementation |
+|---|---|
+| Analyst team | Trend (H4/H1 EMA), Breakout (OHLCMTF HTF high/low), Structure (SniperGold sweep->CHoCH), Flow (volume-weighted candle delta) |
+| Bull vs bear debate | Two scores 0-100; trade only if winner >= 65 and gap >= 30 |
+| Risk manager veto | Session, spread/stop ratio, max positions, cooldown, daily loss %, consecutive-loss pause, equity-DD lock, margin cap |
+| Reflection | Rolling P/L of last 10 trades per direction; negative -> that side paused 6h |
+| Trader | Structure+ATR stop, 1R partial + BE, 2R target, risk-% sizing |
+
+## Sizing on a small account
+Gold, 0.01 lot ≈ $1 per $1 move. With M5 ATR ≈ $2-4 and stop 0.8-3 ATR, one 0.01-lot trade risks about $2-12. On $300 that is 0.7-4%. The EA aims for 0.5% but allows the 0.01 minimum only if it risks <= 2% (`InpHardRiskCapPct`), otherwise it skips. Expect many skips below ~$500; that is intended.
+
+## Test protocol (do in order; do not skip to live)
+1. Compile in MetaEditor (I could not compile MQL5 here; expect to fix typos). Pine: paste into the Pine editor.
+2. Strategy Tester, XAUUSD, M5, "Every tick based on real ticks", 2026.01.01-now, deposit 300-1000, use the `.set`. Record trades, PF, max DD, % of trades skipped by the gate (Journal).
+3. Out-of-sample: optimize ONLY `InpMinScore`, `InpTP2_R`, `InpStartHour/EndHour` on the first 60% of data; then run the untouched last 40%. If PF drops below ~1.1 or DD doubles, it is curve-fit.
+4. Compare TradingView vs MT5 trade lists on the same days (they will differ slightly: pivot and data-feed differences).
+5. Demo forward test >= 100 trades before any live money. Do not raise risk % until the demo equity curve survives a losing streak of 7 (your own history shows 7 consecutive losses = -282).
+
+## Not done / known limits
+* Not compiled or backtested: no MT5/TradingView available here and no tick data. Everything above is design + code, **unverified**.
+* SniperGold's order blocks / FVG entry zones and EQH/EQL are *not* ported (entry is at market after CHoCH, with the sweep extreme as stop). Add as a v2 filter only if the v1 backtest supports it.
+* No news filter (calendar not available in the tester); avoid high-impact news manually.

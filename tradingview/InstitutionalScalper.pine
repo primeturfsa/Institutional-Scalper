@@ -1,0 +1,305 @@
+//@version=5
+// Institutional Scalper v1.00 - TradingView strategy (mirrors mt5/InstitutionalScalper.mq5)
+// 4-analyst committee -> bull/bear score -> risk-gate veto -> ATR/structure stops -> reflection throttle.
+// Signals use CLOSED bars only; orders fill on the next bar open (strategy default) => no repaint.
+strategy("Institutional Scalper v1", shorttitle="InstScalper", overlay=true,
+         initial_capital=300, default_qty_type=strategy.fixed, default_qty_value=1,
+         commission_type=strategy.commission.cash_per_contract, commission_value=0,
+         slippage=3, pyramiding=0, calc_on_every_tick=false, max_labels_count=300, max_bars_back=500)
+
+// ───────────── Inputs ─────────────
+grpTF = "Top-down timeframes (chart TF = trigger)"
+tfMid   = input.timeframe("60",  "Mid TF",  group=grpTF)
+tfBias  = input.timeframe("240", "Bias TF", group=grpTF)
+emaF    = input.int(21, "EMA fast", group=grpTF)
+emaS    = input.int(50, "EMA slow", group=grpTF)
+reqBias = input.bool(true, "Veto trades against Bias TF", group=grpTF)
+
+grpW = "Analyst weights (sum 100)"
+wTrend = input.int(30, "Trend", group=grpW)
+wBrk   = input.int(20, "OHLCMTF breakout", group=grpW)
+wSweep = input.int(15, "Liquidity sweep", group=grpW)
+wChoch = input.int(20, "CHoCH after sweep", group=grpW)
+wFlow  = input.int(15, "Order-flow proxy", group=grpW)
+minScore = input.int(65, "Min winning score", group=grpW)
+minGap   = input.int(30, "Min score gap", group=grpW)
+reqSeq   = input.bool(true, "Require sweep + CHoCH", group=grpW)
+
+grpS = "Structure"
+pivLen   = input.int(3,  "Pivot half-width", group=grpS)
+seqWin   = input.int(30, "Max bars since sweep", group=grpS)
+chochBars= input.int(8,  "Bars before sweep defining CHoCH level", group=grpS)
+usePD    = input.bool(true, "Premium/discount filter", group=grpS)
+pdBars   = input.int(100, "P/D range bars", group=grpS)
+pdTol    = input.float(0.10, "P/D tolerance (fraction of range)", group=grpS)
+flowBars = input.int(10, "Flow bars", group=grpS)
+flowThr  = input.float(0.15, "Flow threshold", group=grpS)
+
+grpR = "Stops / targets / size"
+atrLen   = input.int(14, "ATR length", group=grpR)
+slBufAtr = input.float(0.25, "SL buffer (ATR)", group=grpR)
+minSlAtr = input.float(0.8,  "Min SL (ATR)", group=grpR)
+maxSlAtr = input.float(3.0,  "Max SL (ATR) - skip if wider", group=grpR)
+tp1R     = input.float(1.0,  "TP1 (R) - partial + BE", group=grpR)
+tp2R     = input.float(2.0,  "TP2 (R)", group=grpR)
+partPct  = input.float(50.0, "Partial % at TP1", group=grpR)
+riskPct  = input.float(0.5,  "Risk % of equity", group=grpR)
+hardCap  = input.float(2.0,  "Skip if min size risks more than %", group=grpR)
+minQty   = input.float(0.01, "Min quantity (contracts/oz)", group=grpR)
+qtyStep  = input.float(0.01, "Quantity step", group=grpR)
+
+grpG = "Risk gate (veto)"
+useSess  = input.bool(true, "Use session filter", group=grpG)
+sess     = input.session("0700-2000", "Session (exchange tz)", group=grpG)
+cooldown = input.int(6, "Cooldown bars", group=grpG)
+dailyLoss= input.float(3.0, "Daily loss limit %", group=grpG)
+maxConsec= input.int(3, "Max consecutive losses", group=grpG)
+pauseBars= input.int(48, "Pause bars after consecutive losses", group=grpG)
+useRefl  = input.bool(true, "Reflection throttle", group=grpG)
+reflN    = input.int(10, "Reflection: last N trades per side", group=grpG)
+reflPause= input.int(72, "Reflection pause bars", group=grpG)
+
+// ───────────── Higher-timeframe data (non-repainting: last CLOSED HTF bar) ─────────────
+[bC, bF, bS]  = request.security(syminfo.tickerid, tfBias, [close[1], ta.ema(close, emaF)[1], ta.ema(close, emaS)[1]], lookahead=barmerge.lookahead_on)
+[mC, mF, mS, mH, mL] = request.security(syminfo.tickerid, tfMid, [close[1], ta.ema(close, emaF)[1], ta.ema(close, emaS)[1], high[1], low[1]], lookahead=barmerge.lookahead_on)
+
+trendOf(c, f, s) => (f > s and c > s) ? 1 : (f < s and c < s) ? -1 : 0
+tBias = trendOf(bC, bF, bS)
+tMid  = trendOf(mC, mF, mS)
+
+atr = ta.atr(atrLen)
+
+// ───────────── Analyst 2: breakout of previous Mid-TF high/low ─────────────
+brkUp = close > mH and high > high[1]
+brkDn = close < mL and low  < low[1]
+
+// ───────────── Analyst 3: sweep -> CHoCH state machine ─────────────
+// Pivot lists (resting liquidity). Pivot at bar[pivLen] is confirmed pivLen bars later.
+var float[] plP = array.new_float()   // pivot-low prices
+var float[] phP = array.new_float()   // pivot-high prices
+pl = ta.pivotlow(low, pivLen, pivLen)
+ph = ta.pivothigh(high, pivLen, pivLen)
+if not na(pl)
+    array.push(plP, pl)
+    if array.size(plP) > 12
+        array.shift(plP)
+if not na(ph)
+    array.push(phP, ph)
+    if array.size(phP) > 12
+        array.shift(phP)
+
+var bool  bullSweep = false
+var int   bullSweepBar = na
+var float bullExtreme = na
+var float bullPre = na
+var bool  bullChoch = false
+var bool  bearSweep = false
+var int   bearSweepBar = na
+var float bearExtreme = na
+var float bearPre = na
+var bool  bearChoch = false
+
+preHi = ta.highest(high, chochBars)[1]
+preLo = ta.lowest(low, chochBars)[1]
+
+// consume pivots: first bar trading through a pivot decides sweep (close back) or genuine break (removed)
+if array.size(plP) > 0
+    for i = array.size(plP) - 1 to 0
+        p = array.get(plP, i)
+        if low < p
+            if close > p
+                bullSweep := true
+                bullSweepBar := bar_index
+                bullExtreme := low
+                bullPre := preHi
+                bullChoch := false
+            array.remove(plP, i)
+if array.size(phP) > 0
+    for i = array.size(phP) - 1 to 0
+        p = array.get(phP, i)
+        if high > p
+            if close < p
+                bearSweep := true
+                bearSweepBar := bar_index
+                bearExtreme := high
+                bearPre := preLo
+                bearChoch := false
+            array.remove(phP, i)
+
+if bullSweep
+    bullExtreme := math.min(bullExtreme, low)
+    if bar_index - bullSweepBar > seqWin
+        bullSweep := false
+        bullChoch := false
+    else if close > bullPre
+        bullChoch := true
+if bearSweep
+    bearExtreme := math.max(bearExtreme, high)
+    if bar_index - bearSweepBar > seqWin
+        bearSweep := false
+        bearChoch := false
+    else if close < bearPre
+        bearChoch := true
+
+// ───────────── Analyst 4: volume-weighted candle delta proxy ─────────────
+rg = high - low
+dlt = rg > syminfo.mintick ? volume * (close - open) / rg : 0.0
+flow = math.sum(volume, flowBars) > 0 ? math.sum(dlt, flowBars) / math.sum(volume, flowBars) : 0.0
+
+// ───────────── Score ─────────────
+half = int(wTrend / 2)
+bull = (tBias > 0 ? half : 0) + (tMid > 0 ? wTrend - half : 0) + (brkUp ? wBrk : 0) + (bullSweep ? wSweep : 0) + (bullSweep and bullChoch ? wChoch : 0) + (flow >= flowThr ? wFlow : 0)
+bear = (tBias < 0 ? half : 0) + (tMid < 0 ? wTrend - half : 0) + (brkDn ? wBrk : 0) + (bearSweep ? wSweep : 0) + (bearSweep and bearChoch ? wChoch : 0) + (flow <= -flowThr ? wFlow : 0)
+
+hiP = ta.highest(high, pdBars)
+loP = ta.lowest(low, pdBars)
+midP = (hiP + loP) / 2
+rngP = hiP - loP
+discountOK = close <= midP + pdTol * rngP
+premiumOK  = close >= midP - pdTol * rngP
+
+// ───────────── Risk gate state ─────────────
+inSess = not useSess or not na(time(timeframe.period, sess))
+var int lastEntryBar = -100000
+var int pauseUntil = -1
+var int consec = 0
+var int seenClosed = 0
+var float dayStartEq = strategy.equity
+newDay = ta.change(time("D")) != 0
+if newDay
+    dayStartEq := strategy.equity
+dayPnL = strategy.equity - dayStartEq
+dayOK = dayPnL > -dayStartEq * dailyLoss / 100.0
+
+// update consecutive-loss counter from newly closed trades
+if strategy.closedtrades > seenClosed
+    for k = seenClosed to strategy.closedtrades - 1
+        if strategy.closedtrades.profit(k) < 0
+            consec += 1
+        else
+            consec := 0
+        if consec >= maxConsec
+            pauseUntil := bar_index + pauseBars
+            consec := 0
+    seenClosed := strategy.closedtrades
+
+pauseOK = bar_index > pauseUntil
+
+// reflection: rolling P/L of the last N closed trades of each side
+reflBlock(dirLong) =>
+    float s = 0.0
+    int c = 0
+    int lastExit = -1
+    for k = strategy.closedtrades - 1 to 0
+        if c >= reflN
+            break
+        isLong = strategy.closedtrades.size(k) > 0
+        if isLong == dirLong
+            s += strategy.closedtrades.profit(k)
+            c += 1
+            if lastExit < 0
+                lastExit := strategy.closedtrades.exit_bar_index(k)
+    useRefl and c >= reflN and s < 0 and bar_index - lastExit < reflPause
+
+// ───────────── Decision ─────────────
+var float sigSweepTraded = na
+canLong  = bull >= minScore and bull - bear >= minGap
+canShort = bear >= minScore and bear - bull >= minGap
+seqLong  = not reqSeq or (bullSweep and bullChoch)
+seqShort = not reqSeq or (bearSweep and bearChoch)
+biasLong  = not reqBias or tBias > 0
+biasShort = not reqBias or tBias < 0
+pdLong  = not usePD or discountOK
+pdShort = not usePD or premiumOK
+gate = inSess and dayOK and pauseOK and (bar_index - lastEntryBar >= cooldown) and strategy.position_size == 0 and barstate.isconfirmed
+
+sweepIdLong  = bullSweepBar
+sweepIdShort = bearSweepBar
+go_long  = canLong  and canShort == false and seqLong  and biasLong  and pdLong  and gate and not reflBlock(true)  and (na(sigSweepTraded) or sweepIdLong  != sigSweepTraded)
+go_short = canShort and canLong  == false and seqShort and biasShort and pdShort and gate and not reflBlock(false) and (na(sigSweepTraded) or sweepIdShort != sigSweepTraded)
+
+roundStep(x) => math.floor(x / qtyStep) * qtyStep
+
+var float entryPx = na
+var float slPx = na
+var float tp1Px = na
+var float tp2Px = na
+var bool  tp1Hit = false
+
+tryEnter(isLong, extreme) =>
+    float slRaw = isLong ? extreme - slBufAtr * atr : extreme + slBufAtr * atr
+    float dist = math.abs(close - slRaw)
+    dist := math.max(dist, minSlAtr * atr)
+    bool ok = dist <= maxSlAtr * atr
+    float riskCash = strategy.equity * riskPct / 100.0
+    float perUnit = dist * syminfo.pointvalue
+    float q = perUnit > 0 ? roundStep(riskCash / perUnit) : 0.0
+    if q < minQty
+        // min size would overshoot the risk target: allow only if within hard cap
+        q := (minQty * perUnit <= strategy.equity * hardCap / 100.0) ? minQty : 0.0
+    [ok and q >= minQty, q, dist]
+
+if go_long
+    [ok, q, d] = tryEnter(true, bullExtreme)
+    if ok
+        strategy.entry("L", strategy.long, qty=q)
+        entryPx := close
+        slPx := close - d
+        tp1Px := close + d * tp1R
+        tp2Px := close + d * tp2R
+        tp1Hit := false
+        lastEntryBar := bar_index
+        sigSweepTraded := bullSweepBar
+if go_short
+    [ok, q, d] = tryEnter(false, bearExtreme)
+    if ok
+        strategy.entry("S", strategy.short, qty=q)
+        entryPx := close
+        slPx := close + d
+        tp1Px := close - d * tp1R
+        tp2Px := close - d * tp2R
+        tp1Hit := false
+        lastEntryBar := bar_index
+        sigSweepTraded := bearSweepBar
+
+// ───────────── Exits: partial at TP1, then SL -> breakeven, final at TP2 ─────────────
+if strategy.position_size > 0
+    if not tp1Hit and high >= tp1Px
+        tp1Hit := true
+    curSL = tp1Hit ? strategy.position_avg_price : slPx
+    strategy.exit("L1", "L", qty_percent=partPct, limit=tp1Px, stop=curSL)
+    strategy.exit("L2", "L", limit=tp2Px, stop=curSL)
+if strategy.position_size < 0
+    if not tp1Hit and low <= tp1Px
+        tp1Hit := true
+    curSL = tp1Hit ? strategy.position_avg_price : slPx
+    strategy.exit("S1", "S", qty_percent=partPct, limit=tp1Px, stop=curSL)
+    strategy.exit("S2", "S", limit=tp2Px, stop=curSL)
+
+// ───────────── Visuals ─────────────
+plotshape(go_long,  "BUY",  shape.triangleup,   location.belowbar, color.new(color.teal, 0), size=size.small, text="BUY")
+plotshape(go_short, "SELL", shape.triangledown, location.abovebar, color.new(color.red, 0),  size=size.small, text="SELL")
+plot(strategy.position_size != 0 ? slPx  : na, "SL",  color.red,   style=plot.style_linebr)
+plot(strategy.position_size != 0 ? tp1Px : na, "TP1", color.green, style=plot.style_linebr)
+plot(strategy.position_size != 0 ? tp2Px : na, "TP2", color.lime,  style=plot.style_linebr)
+bgcolor(bullSweep and bullChoch ? color.new(color.teal, 90) : bearSweep and bearChoch ? color.new(color.red, 90) : na)
+
+var table t = table.new(position.top_right, 2, 7, bgcolor=color.new(color.black, 20), border_width=1)
+if barstate.islast
+    table.cell(t, 0, 0, "BULL", text_color=color.teal)
+    table.cell(t, 1, 0, str.tostring(bull), text_color=color.white)
+    table.cell(t, 0, 1, "BEAR", text_color=color.red)
+    table.cell(t, 1, 1, str.tostring(bear), text_color=color.white)
+    table.cell(t, 0, 2, "Bias/Mid trend", text_color=color.gray)
+    table.cell(t, 1, 2, str.tostring(tBias) + " / " + str.tostring(tMid), text_color=color.white)
+    table.cell(t, 0, 3, "Sweep+CHoCH ▲", text_color=color.gray)
+    table.cell(t, 1, 3, bullSweep ? (bullChoch ? "READY" : "sweep") : "-", text_color=color.white)
+    table.cell(t, 0, 4, "Sweep+CHoCH ▼", text_color=color.gray)
+    table.cell(t, 1, 4, bearSweep ? (bearChoch ? "READY" : "sweep") : "-", text_color=color.white)
+    table.cell(t, 0, 5, "Flow", text_color=color.gray)
+    table.cell(t, 1, 5, str.tostring(flow, "#.##"), text_color=color.white)
+    table.cell(t, 0, 6, "Gate", text_color=color.gray)
+    table.cell(t, 1, 6, (inSess and dayOK and pauseOK) ? "OPEN" : "VETO", text_color=(inSess and dayOK and pauseOK) ? color.lime : color.red)
+
+alertcondition(go_long,  "InstScalper BUY",  "BUY signal {{ticker}} {{interval}}")
+alertcondition(go_short, "InstScalper SELL", "SELL signal {{ticker}} {{interval}}")
