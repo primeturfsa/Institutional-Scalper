@@ -1,0 +1,17 @@
+; EquityGuard AGGRESSIVE profile for the Guardian Plan (magic 58175). Loose limits: expect deep drawdowns before it steps in.
+; Pair with Guardian lot size of about 0.01 per $800 of balance (0.02 on $100 is far more aggressive and showed a 67% equity drawdown in 2026).
+; 6% per-position cap = ~480 pips at 0.01 lot per $800. Lock is short (4 h) so it trades again the same day.
+InpMagic=58175
+InpSymbol=
+InpMaxPosLossPct=6.0
+InpMaxHoldHours=0
+InpMaxDDPct=40.0
+InpDailyLossPct=15.0
+InpDailyProfitPct=0.0
+InpLockHours=4
+InpDeletePending=true
+InpTestMode=false
+InpDeviationPoints=50
+InpAlert=true
+InpPush=false
+InpDashboard=true

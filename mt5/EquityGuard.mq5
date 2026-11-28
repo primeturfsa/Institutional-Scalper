@@ -20,7 +20,7 @@
 //|  use a dedicated account or set InpMagic to the Guardian's magic. |
 //+------------------------------------------------------------------+
 #property copyright "Institutional-Scalper"
-#property version   "1.01"
+#property version   "1.02"
 #property strict
 
 #include <Trade\Trade.mqh>
@@ -56,6 +56,8 @@ double   g_peak = 0, g_dayStart = 0;
 datetime g_lockUntil = 0;
 int      g_dayKey = 0;
 datetime g_lastTest = 0;
+datetime g_lastCheck = 0;
+datetime g_lastSave = 0;
 string   g_lastReason = "-";
 
 //+------------------------------------------------------------------+
@@ -185,8 +187,10 @@ void SelfTest()
 
 void Check()
 {
-   SelfTest();
    datetime now = TimeCurrent();
+   if(now == g_lastCheck) return;                     // at most one full check per second (keeps the tester and the terminal fast)
+   g_lastCheck = now;
+   SelfTest();
    double eq = AccountInfoDouble(ACCOUNT_EQUITY);
    double bal = AccountInfoDouble(ACCOUNT_BALANCE);
 
@@ -207,7 +211,7 @@ void Check()
       Notify("lock ended, peak re-baselined to " + DoubleToString(eq, 2));
    }
 
-   if(eq > g_peak) { g_peak = eq; GlobalVariableSet(g_gvPeak, g_peak); }
+   if(eq > g_peak) { g_peak = eq; if(now - g_lastSave >= 60) { Save(); g_lastSave = now; } }
 
    // per-position protection
    for(int i = PositionsTotal() - 1; i >= 0; i--)
@@ -238,7 +242,7 @@ void Dash(double eq, bool locked)
 {
    double dd = (g_peak > 0) ? 100.0 * (g_peak - eq) / g_peak : 0;
    double dpl = (g_dayStart > 0) ? 100.0 * (eq - g_dayStart) / g_dayStart : 0;
-   Comment("EquityGuard v1.01   ", locked ? "** LOCKED until " + TimeToString(g_lockUntil) + " **" : "armed",
+   Comment("EquityGuard v1.02   ", locked ? "** LOCKED until " + TimeToString(g_lockUntil) + " **" : "armed",
            "\nScope: magic ", InpMagic == 0 ? "ALL" : (string)InpMagic, "  symbol ", InpSymbol == "" ? "ALL" : InpSymbol,
            "\nEquity ", DoubleToString(eq, 2), "   peak ", DoubleToString(g_peak, 2), "   drawdown ", DoubleToString(dd, 1), "% / limit ", DoubleToString(InpMaxDDPct, 1), "%",
            "\nToday ", DoubleToString(dpl, 2), "% / limit -", DoubleToString(InpDailyLossPct, 1), "%",

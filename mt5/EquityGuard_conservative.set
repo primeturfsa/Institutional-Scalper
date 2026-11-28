@@ -1,0 +1,17 @@
+; EquityGuard CONSERVATIVE profile for the Guardian Plan (magic 58175).
+; Pair with Guardian lot size of about 0.01 per $2,500 of balance: the 2% per-position cap is then ~500 pips ($50 at 0.01 lot), wide enough that
+; the GBPUSD fade emulation kept its edge (loss cap 500 pips: +601 pips, PF 1.15, worst trade -500) while the worst loss stays at 2% of the account.
+InpMagic=58175
+InpSymbol=
+InpMaxPosLossPct=2.0
+InpMaxHoldHours=0
+InpMaxDDPct=8.0
+InpDailyLossPct=3.0
+InpDailyProfitPct=0.0
+InpLockHours=24
+InpDeletePending=true
+InpTestMode=false
+InpDeviationPoints=50
+InpAlert=true
+InpPush=false
+InpDashboard=true

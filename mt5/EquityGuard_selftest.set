@@ -1,16 +1,17 @@
-; EquityGuard SELF-TEST: load in the Strategy Tester (GBPUSD, 2026.01.01 - 2026.02.01, deposit 1000). Nothing else needed.
-; Expected Journal: self-test BUY opened hourly -> "closed at loss cap" -> "equity drawdown 1.0% ... locked until" -> new test trades closed during lock -> "lock ended".
+; EquityGuard SELF-TEST (fast). Strategy Tester: GBPUSD, model "1 minute OHLC" (fastest), 2026.01.01 - 2026.01.15, deposit 1000.
+; Loss cap 0.05% of 1000 = $0.50 = 5 pips on 0.01 lot, so positions close within hours.
+; Expected Journal: self-test BUY opened -> "closed at loss cap" -> repeats -> "equity drawdown 0.3% ... locked until" -> new test trades closed during the lock -> "lock ended".
 InpMagic=0
 InpSymbol=
-InpMaxPosLossPct=0.2
+InpMaxPosLossPct=0.05
 InpMaxHoldHours=0
-InpMaxDDPct=1.0
+InpMaxDDPct=0.3
 InpDailyLossPct=5.0
 InpDailyProfitPct=0.0
 InpLockHours=24
 InpDeletePending=true
 InpTestMode=true
-InpTestEveryMin=60
+InpTestEveryMin=30
 InpDeviationPoints=50
 InpAlert=false
 InpPush=false
