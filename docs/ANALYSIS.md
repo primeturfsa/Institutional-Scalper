@@ -172,3 +172,16 @@ v1.1 settings unchanged (sweep->CHoCH, H4/H1 trend, TP 3R, min stop 1.2 ATR, hou
 * **US100:** profitable in A, loses in B: no edge. **US30:** the only instrument positive in both halves, but weak (12-17: avg R +0.11, PF ~1.15 over 177 trades, std. error ~0.14) and it fails the PF > 1.15 in both halves bar.
 * **Control:** on a synthetic random series the same logic gives PF 0.65-1.09 per half at 40-100 trades, so PF swings of +-0.3 are pure luck at these sample sizes. Gold's out-of-sample 1.19 is inside that noise band; its in-sample 1.48 is above the control's best.
 * Across all non-gold markets tested (GBPUSD, BTCUSD, XAGUSD, US100, US30, control), v1.1 12-17 nets roughly -25R in total. No portfolio of markets is supported by this data. Chance the gold edge is real stays at ~35%.
+
+## "Guardian without martingale" and a time-based quick-in/out search
+**Guardian Plan, GBPUSD M1, $1000, 2026-01-01 -> 2026-11-10, martingale off (RSI 197, TP 191 pts, StopLoss=0):** 344 trades, +230 (+23%), 80% wins, PF 2.71, balance DD 2.7% but equity DD 11.5%. Average hold 25 h; 42 trades held > 1 day; longest ~weeks. The sharp drop at the end of the curve is two open trades force-closed at the test end (-17) after ~8 weeks with nothing closing. It is a no-stop fade: losers are held, not cut.
+**Mechanism test (GBPUSD M5, RSI(14)<25/>75 fade, TP 19.1 pips, spread included, one position at a time, 2024-01 -> 2026-11):**
+| Stop | Trades | Win % | Avg loss | Net pips | PF | Worst adverse excursion | Longest hold |
+|---|---|---|---|---|---|---|---|
+| none (20-day cap) | 258 | 93% | -230 pips | +442 | 1.11 | 631 pips | 20 d |
+| 150 pips | 525 | 88% | -148 | -694 | 0.93 | 206 | 15 d |
+| 80 pips | 829 | 80% | -80 | -329 | 0.97 | 140 | 7 d |
+| 40 pips | 1201 | 66% | -40 | -1009 | 0.94 | 112 | 3 d |
+| 20 pips | 1630 | 49% | -20 | -1398 | 0.92 | 112 | 1.7 d |
+A 93% win rate and a smooth curve come from refusing to realise losses; any hard stop turns the same entries negative. The "edge" is short-volatility exposure with an unbounded tail, not an edge.
+**Time-based search (`tools/timesim.py`, 126 configs):** opening-range breakout (6 start hours x 2 targets) and RSI range-fade (3 sessions x 2 thresholds), hard stop on every trade, spread included, on XAUUSD, XAGUSD, GBPUSD, US30, US100, BTCUSD and a synthetic random control (Volatility 100), split before/after 2025-07-02. **0 of 126 pass PF > 1.15 in both halves with >= 40 trades each.** Mean PF: ORB 0.83 / 0.90, FADE 0.66 / 0.76 (A / B). The random control produced PF 0.63-1.33 per half, the same range as the best "real" configs, so the top results are noise. Conclusion: no daily time-based edge in this data; gold v1.1 remains the only (weak, unproven) candidate.
