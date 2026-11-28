@@ -104,3 +104,8 @@ Symbol spec: 0.01 min lot, tick value $1 per 0.01 tick per lot (0.01 lot = $1 pe
 * Simulator with the **real per-bar spreads** reproduces the tester within ~3%: default 113 trades / +72.9 / PF 1.08 (tester 113 / +70.62 / 1.08); candidate 61 trades / +202.9 / PF 1.40 (tester 61 / +199.34 / 1.39).
 * Cost sensitivity: median candidate stop is ~$11.5, so spread is ~2-3% of risk per trade. Scaling spreads 1.5x-2x left the result essentially unchanged (differences are path noise, +-$15); at 3x (~$0.80) trades fell to 56 and PF to 1.16. The edge, if real, is not a spread artefact at normal costs but gets thin if spreads triple (news/rollover).
 * The 2026-01-02 -> 2026-11-27 export contains no pre-2025-07 data: out-of-sample testing is still pending.
+
+## Position-size reality check (candidate settings, 31% win rate, +3R / -1R)
+Tester runs on the same 61 trades: $1000 @ 0.5% risk -> +199 (PF 1.39); $1000 @ 25% risk -> -872 (PF 0.81, ended ~$128); $100 @ 21% risk -> +29.57 but 92% equity drawdown. Simulator ($1000, lot-sized): 5% -> $1,532, 10% -> $1,567, 16.5% -> $626, 25% -> $152.
+Expected log-growth per trade g(f) = p*ln(1+3f) + (1-p)*ln(1-f), p = 19/61: peaks near f ~ 8% (Kelly = p - q/3 = 0.08), is ~0 at f ~ 16.5%, and **negative above ~17%**. At >= 17% risk per trade the strategy loses money in expectation even if the in-sample edge is real, so high-risk settings are not "more profit with more risk"; they are ruin with a lucky-path exception. Sensible range for this edge, if it is real: 0.5-5% per trade.
+* Two exports labelled "older" (`...mM58.csv`, `...mM5.9.csv`) were byte-identical to the original 100,000-bar file (2025-07-02 -> 2026-11-27). Out-of-sample testing is still pending.
