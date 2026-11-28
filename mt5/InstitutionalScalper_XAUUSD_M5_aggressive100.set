@@ -1,0 +1,35 @@
+; AGGRESSIVE $100 profile - EXTREME RISK. Expect ~13% of the account at risk per trade (min 0.01 lot floor).
+; Simulated odds (bootstrap of the 2026 candidate trades): ~2 in 3 paths hit a >=70% drawdown, ~1 in 5 end below $20,
+; median end ~$135, 1 in 10 end above ~$830. In the actual 2026 trade ORDER a $100 account is wiped out early.
+; Hours are BROKER SERVER time. Candidate base: TP 3R, hours 12-17, break-even off.
+InpMagic=770011
+InpTF_Mid=16385
+InpTF_Bias=16388
+InpRequireBiasAlign=true
+InpMinScore=65
+InpMinGap=30
+InpRequireSequence=true
+InpUsePremiumDiscount=true
+InpMinSL_ATR=0.8
+InpMaxSL_ATR=3.0
+InpTP1_R=1.0
+InpTP2_R=3.0
+InpPartialPct=0
+InpBreakEvenAtTP1=false
+InpTrailATR=0
+InpLotMode=0
+InpRiskPercent=11.0
+InpHardRiskCapPct=30.0
+InpMaxLots=1.0
+InpMarginUsePct=90.0
+InpMaxSpreadToSL=0.12
+InpStartHour=12
+InpEndHour=17
+InpFridayLastHour=18
+InpMaxPositions=1
+InpCooldownBars=6
+InpDailyLossPct=100.0
+InpMaxConsecLosses=0
+InpMaxEquityDDPct=75.0
+InpDDPauseHours=72
+InpUseReflection=false

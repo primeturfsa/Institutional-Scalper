@@ -20,6 +20,15 @@ def load(path):
     return df.reset_index(drop=True)
 
 
+def load_export(path):
+    """MT5 'Export Bars' tab-separated CSV with a SPREAD column (points). Returns df with column sp in USD."""
+    d = pd.read_csv(path, sep='\t')
+    d['t'] = pd.to_datetime(d['<DATE>'] + ' ' + d['<TIME>'], format='%Y.%m.%d %H:%M:%S')
+    out = pd.DataFrame({'t': d['t'], 'o': d['<OPEN>'], 'h': d['<HIGH>'], 'l': d['<LOW>'], 'c': d['<CLOSE>'],
+                        'tv': d['<TICKVOL>'], 'sp': d['<SPREAD>'] * 0.01})
+    return out.reset_index(drop=True)
+
+
 def htf_trend(df, rule, ef=21, es=50):
     """Per M5 bar i: (trend dir, last closed HTF bar's high, low) valid at the open of bar i+1."""
     g = df.set_index('t').resample(rule, origin='start_day').agg(
@@ -84,7 +93,8 @@ def run(df, P):
                 return True, ch, ex, t[j]
         return False, False, 0.0, None
 
-    spr = P['spread']
+    SPR = P['spread'] if hasattr(P['spread'], '__len__') else None
+    spr = P['spread'] if SPR is None else 0.25
     trades = []
     pos = None
     last_sweep = None; last_entry_i = -10**9
@@ -95,6 +105,7 @@ def run(df, P):
     start = P['warmup']
     for i in range(start, n - 2):
         T = pd.Timestamp(t[i + 1])
+        if SPR is not None: spr = float(SPR[i])
         # --- manage open position on bar i (index i is the bar that just closed)
         if pos is not None:
             d = pos['dir']; k = i
@@ -112,7 +123,8 @@ def run(df, P):
                     pos['sl'] = pos['entry'] + spr if d > 0 else pos['entry'] - spr
             if ex is not None:
                 diff = (ex - pos['entry']) * d
-                pnl = (diff / pos['R']) * bal * P['risk_pct'] / 100 if P['risk_pct'] else diff * P['lot'] * 100
+                if P['sizing'] == 'lots': pnl = diff * pos['lots'] * 100
+                else: pnl = (diff / pos['R']) * bal * P['risk_pct'] / 100 if P['risk_pct'] else diff * P['lot'] * 100
                 trades.append(dict(t_entry=pos['t0'], t_exit=pd.Timestamp(t[k]), dir=d, entry=pos['entry'], sl0=pos['sl0'],
                                    R=pos['R'], exit=ex, r=diff / pos['R'], usd=pnl, why=why, score=pos['score']))
                 closed.append((pd.Timestamp(t[k]), d, pnl)); bal += pnl; peak = max(peak, bal); pos = None
@@ -186,6 +198,7 @@ def run(df, P):
             if len(same) >= P['reflect_n'] and sum(p for _, p in same) < 0 and (T - same[-1][0]) < pd.Timedelta(hours=P['reflect_pause']): continue
         funnel['gate'] += 1
         # --- execution at open of bar i+1
+        if SPR is not None: spr = float(SPR[i + 1])
         entry = o[i + 1] + (spr if d > 0 else 0.0)
         slp = q[2] - P['sl_buf'] * a if d > 0 else q[2] + P['sl_buf'] * a
         dist = abs(entry - slp)
@@ -193,9 +206,20 @@ def run(df, P):
             dist = P['min_sl'] * a; slp = entry - dist if d > 0 else entry + dist
         if dist > P['max_sl'] * a: funnel['skip_sl'] += 1; continue
         if spr > P['spread_to_sl'] * dist: funnel['skip_spread'] += 1; continue
-        if P['risk_pct'] is None and P['cap_pct'] is not None and dist * P['lot'] * 100 > bal * P['cap_pct'] / 100: funnel['skip_cap'] += 1; continue
+        if P['sizing'] == 'fixed' and P['risk_pct'] is None and P['cap_pct'] is not None and dist * P['lot'] * 100 > bal * P['cap_pct'] / 100: funnel['skip_cap'] += 1; continue
+        lots = P['lot']
+        if P['sizing'] == 'lots':
+            lpl = dist * 100.0                                   # USD risked per 1.0 lot (tick value $1 / 0.01)
+            lots = math.floor(bal * P['risk_pct'] / 100 / lpl / 0.01 + 1e-9) * 0.01
+            if lots < 0.01:
+                if lpl * 0.01 <= bal * P['cap_pct'] / 100: lots = 0.01
+                else: funnel['skip_cap'] += 1; continue
+            m1 = entry * 100.0 / P['leverage']                   # margin per 1.0 lot
+            lots = min(lots, math.floor(bal * P['margin_use'] / 100 / m1 / 0.01 + 1e-9) * 0.01, P['max_lots'])
+            if lots < 0.01: funnel['skip_cap'] += 1; continue
+            lots = round(lots, 2)
         tp = entry + d * dist * P['tp2_r']
-        pos = dict(dir=d, entry=entry, sl=slp, sl0=slp, tp=tp, R=dist, be=False, i0=i + 1, t0=T, score=(bull, bear))
+        pos = dict(lots=lots, dir=d, entry=entry, sl=slp, sl0=slp, tp=tp, R=dist, be=False, i0=i + 1, t0=T, score=(bull, bear))
         last_sweep = q[3]; last_entry_i = i + 1; funnel['exec'] += 1
         # the entry bar itself can hit SL/TP: handled on next loop iteration with k=i+1 only after we advance;
         # to include the entry bar's own range, evaluate it now:
@@ -208,7 +232,7 @@ DEFAULT = dict(
     w=dict(trend=30, brk=20, sweep=15, choch=20, flow=15), sl_buf=0.25, min_sl=0.8, max_sl=3.0, tp1_r=1.0, tp2_r=2.0,
     be_at_tp1=True, spread=0.25, spread_to_sl=0.12, start_h=7, end_h=20, fri_h=18, cooldown=6, daily_loss=3.0,
     max_consec=3, pause_h=4, reflect=True, reflect_n=10, reflect_pause=6, max_dd=20.0, balance=300.0, lot=0.01,
-    cap_pct=2.0, warmup=400, risk_pct=None, dd_pause_h=72)
+    cap_pct=2.0, warmup=400, risk_pct=None, dd_pause_h=72, sizing='fixed', leverage=500.0, margin_use=90.0, max_lots=10.0)
 
 
 def summarize(tr, label=''):
