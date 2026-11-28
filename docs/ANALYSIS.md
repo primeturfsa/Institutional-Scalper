@@ -123,3 +123,73 @@ Data: broker M5 export 2024-01-02 -> 2026-11-27 (206,636 bars, overlap with earl
 * Edge shrank from +0.32R (in-sample) to +0.14R (OOS) as expected for a tuned setting. Only the 12-17 server-hour window stayed positive OOS; the same 3R target over 7-20 and the default settings were negative OOS, so the hour filter does the work (possible NY-open effect, or luck).
 * Money at stake: at 0.5% risk OOS = x1.06 (+6% in 17.5 months), in-sample x1.18; at 2% risk x1.22 / x1.83 with 24% / 22% drawdowns; at 5% risk x1.33 / x3.49 with 53% / 47% drawdowns.
 * Verdict: weak, positive but not statistically distinguishable from zero. Estimated chance the edge is real ~45%. Not a basis for live money; demo forward test only.
+
+## Optimisation round (2024-01-15 -> 2026-11-27, 206k M5 bars, split A = before 2025-07-02, B = after; judged on BOTH periods)
+**Moving the stop further out does not help.** Grid of stop buffer {0.25, 0.5, 1.0 ATR} x min stop {0.8, 1.2, 1.6} x max stop {3, 5} x target {2R, 3R} (36 runs, hours 12-17):
+* Stop buffer 0.25 beats 0.5 and 1.0 (PF A/B: 1.11/1.27 vs 1.09/1.09 vs 0.94/1.24 on grid average). Allowing stops up to 5 ATR gives more trades (276 vs 178) but lower quality on both periods (PF 0.94/1.09 vs 1.15/1.31). 3R beats 2R on both periods.
+* **Raising the minimum stop from 0.8 to 1.2 ATR helps** (plateau: 1.2 and 1.6 behave the same): A PF 1.19 -> 1.32, B PF 1.48 -> 1.48, 204 trades. Tight stops were being taken out by noise. This is "v1.1".
+**More trades by widening hours does not work.** (min stop 1.2; 12 runs of hours x premium/discount x H4-trend veto):
+| Config | n A / PF A | n B / PF B | Total n | Net R |
+|---|---|---|---|---|
+| 12-17, P/D on, bias on (v1.1) | 98 / 1.32 | 106 / 1.48 | 204 | +56 |
+| 12-17, P/D on, bias off | 111 / 1.32 | 118 / 1.32 | 229 | +51 |
+| 12-17, P/D off, bias on | 135 / 1.09 | 152 / 1.38 | 287 | +49 |
+| 11-18, P/D on, bias on | 128 / 1.00 | 126 / 1.25 | 254 | +22 |
+| 10-19, P/D on, bias on | 148 / 1.07 | 147 / 1.08 | 295 | +17 |
+Every extra hour dilutes the edge toward zero; the 12-17 window is where it lives. The only "free" extra trades come from dropping the H4-trend veto (+12% trades, same PF both periods, slightly lower avg R): the "balanced" variant. More trades without losing quality needs more markets, not looser filters.
+**Risk ladder for v1.1 (all 204 trades, ~6 trades/month)**, if the measured edge is real: 0.5% -> 1.31x / 5.9% DD; 1% -> 1.69x / 11.4%; 2% -> 2.66x / 21.7%; 4% -> 5.43x / 39.3% (bootstrap P(DD >= 50%) 43%); 6% -> 8.65x / 53.4% (P 89%). Kelly ~9%. Caveat: 36+12 further combinations were tried on data that already informed the earlier choices, so treat all of this as optimistic; real expectation is lower.
+Set files: `mt5/InstitutionalScalper_v11_{conservative,balanced_moretrades,aggressive}.set`.
+
+## Does the logic transfer? GBPUSD and BTCUSD M5, 2024-01 -> 2026-11 (R-model, 0.5% risk; A = before 2025-07-02, B = after)
+v1.1 settings unchanged (sweep->CHoCH, H4/H1 trend, TP 3R, min stop 1.2 ATR, hours 12-17 server) plus three hour windows per symbol (exploratory):
+| Symbol | Config | n A / PF A | n B / PF B | Total n | Net R |
+|---|---|---|---|---|---|
+| GBPUSD | v1.1 (12-17) | 70 / 0.62 | 65 / 1.06 | 135 | -19 |
+| GBPUSD | 7-12 | 76 / 0.86 | 54 / 0.86 | 130 | -14 |
+| GBPUSD | 17-22 | 41 / 0.97 | 38 / 0.80 | 79 | -7 |
+| GBPUSD | 0-24 | 183 / 0.81 | 144 / 0.86 | 327 | -43 |
+| BTCUSD | v1.1 (12-17) | 101 / 0.79 | 121 / 0.82 | 222 | -34 |
+| BTCUSD | 7-12 | 72 / 0.86 | 100 / 1.17 | 172 | +4 |
+| BTCUSD | 17-22 | 103 / 0.86 | 117 / 1.62 | 220 | +36 |
+| BTCUSD | 0-24 | 293 / 0.94 | 372 / 1.04 | 665 | -1 |
+* **No transfer.** GBPUSD loses in every window. BTCUSD loses unchanged; its 17-22 window is positive only in period B (PF 0.86 then 1.62), i.e. fails the "both halves" test and looks like a regime, not an edge.
+* Implication for gold: a structural SMC edge would usually show up at least weakly elsewhere. It does not, so the gold result is either a gold-specific session effect (12-17 server) or partly luck. Chance the gold edge is real revised from ~45% to ~35-40%.
+* "More trades from more markets" is closed for these two instruments with this logic. Untested, plausibly closer to gold: XAGUSD, US30/NAS100.
+
+## More markets: silver, US100, US30 and a synthetic control (v1.1 unchanged, plus 3 hour windows; A = before 2025-07-02, B = after)
+| Symbol | Config | n A / PF A | n B / PF B | Total n | Net R |
+|---|---|---|---|---|---|
+| XAGUSD | v1.1 (12-17) | 4 / 0.00 | 67 / 1.37 | 71 | +17 |
+| XAGUSD | 0-24 | 7 / 0.50 | 146 / 0.98 | 153 | -5 |
+| US100 | v1.1 (12-17) | 97 / 1.28 | 93 / 0.72 | 190 | -2 |
+| US100 | 0-24 | 222 / 0.89 | 231 / 0.79 | 453 | -57 |
+| US30 | v1.1 (12-17) | 77 / 1.28 | 100 / 1.05 | 177 | +19 |
+| US30 | 7-12 | 47 / 0.92 | 79 / 1.23 | 126 | +10 |
+| US30 | 0-24 | 188 / 1.24 | 220 / 1.00 | 408 | +32 |
+| Volatility 100 (random control) | v1.1 (12-17) | 44 / 0.67 | 90 / 1.09 | 134 | -6 |
+| Volatility 100 | 0-24 | 129 / 0.76 | 332 / 0.97 | 461 | -33 |
+* **Silver:** only 4 trades in period A because spread was >12% of the (small) stop in 2024; positive only in B. Not testable across both periods.
+* **US100:** profitable in A, loses in B: no edge. **US30:** the only instrument positive in both halves, but weak (12-17: avg R +0.11, PF ~1.15 over 177 trades, std. error ~0.14) and it fails the PF > 1.15 in both halves bar.
+* **Control:** on a synthetic random series the same logic gives PF 0.65-1.09 per half at 40-100 trades, so PF swings of +-0.3 are pure luck at these sample sizes. Gold's out-of-sample 1.19 is inside that noise band; its in-sample 1.48 is above the control's best.
+* Across all non-gold markets tested (GBPUSD, BTCUSD, XAGUSD, US100, US30, control), v1.1 12-17 nets roughly -25R in total. No portfolio of markets is supported by this data. Chance the gold edge is real stays at ~35%.
+
+## "Guardian without martingale" and a time-based quick-in/out search
+**Guardian Plan, GBPUSD M1, $1000, 2026-01-01 -> 2026-11-10, martingale off (RSI 197, TP 191 pts, StopLoss=0):** 344 trades, +230 (+23%), 80% wins, PF 2.71, balance DD 2.7% but equity DD 11.5%. Average hold 25 h; 42 trades held > 1 day; longest ~weeks. The sharp drop at the end of the curve is two open trades force-closed at the test end (-17) after ~8 weeks with nothing closing. It is a no-stop fade: losers are held, not cut.
+**Mechanism test (GBPUSD M5, RSI(14)<25/>75 fade, TP 19.1 pips, spread included, one position at a time, 2024-01 -> 2026-11):**
+| Stop | Trades | Win % | Avg loss | Net pips | PF | Worst adverse excursion | Longest hold |
+|---|---|---|---|---|---|---|---|
+| none (20-day cap) | 258 | 93% | -230 pips | +442 | 1.11 | 631 pips | 20 d |
+| 150 pips | 525 | 88% | -148 | -694 | 0.93 | 206 | 15 d |
+| 80 pips | 829 | 80% | -80 | -329 | 0.97 | 140 | 7 d |
+| 40 pips | 1201 | 66% | -40 | -1009 | 0.94 | 112 | 3 d |
+| 20 pips | 1630 | 49% | -20 | -1398 | 0.92 | 112 | 1.7 d |
+A 93% win rate and a smooth curve come from refusing to realise losses; any hard stop turns the same entries negative. The "edge" is short-volatility exposure with an unbounded tail, not an edge.
+**Time-based search (`tools/timesim.py`, 126 configs):** opening-range breakout (6 start hours x 2 targets) and RSI range-fade (3 sessions x 2 thresholds), hard stop on every trade, spread included, on XAUUSD, XAGUSD, GBPUSD, US30, US100, BTCUSD and a synthetic random control (Volatility 100), split before/after 2025-07-02. **0 of 126 pass PF > 1.15 in both halves with >= 40 trades each.** Mean PF: ORB 0.83 / 0.90, FADE 0.66 / 0.76 (A / B). The random control produced PF 0.63-1.33 per half, the same range as the best "real" configs, so the top results are noise. Conclusion: no daily time-based edge in this data; gold v1.1 remains the only (weak, unproven) candidate.
+
+## EquityGuard (`mt5/EquityGuard.mq5`) - protection layer for the Guardian Plan
+The Guardian source is not in the repo, so the protection is a separate EA that runs on any chart of the same account: per-position loss cap (default 3% of balance, i.e. the missing stop loss), optional max hold time, equity drawdown stop from the high-water mark (10%), daily loss stop (5%) and optional daily profit lock; on a trigger it closes everything in scope, deletes pending orders and locks for 24 h (any position the Guardian opens during the lock is closed immediately), then re-baselines the peak. State survives restarts via global variables.
+Emulation on GBPUSD (RSI fade, TP 19.1 pips, 2024-01 -> 2026-11, spread included): no guard 258 trades, +442 pips, worst trade -621 pips; **loss cap 300 pips, 20-day hold: +701 pips, PF 1.13, worst trade -300**; loss cap 500 pips: +601 pips, worst -500; loss cap 300 pips with a 72 h time stop: -623 pips (time stops cut winners that need days to revert); loss cap 150-200 pips: 0 to -779 pips. Takeaway: a generous loss cap (about 3% of balance at 0.01 lot) bounds the tail at little cost; tight stops or short time stops destroy the strategy, so `InpMaxHoldHours` defaults to off.
+Not compiled or tested here (no MT5). Test: run the Guardian in the tester together with a live-chart EquityGuard is not possible (one EA per tester), so verify on a demo account by lowering the limits (e.g. loss cap 0.2%) and watching it close and lock.
+
+## Guardian Plan parameter file (saved 2026.11.28)
+MagicNumber 58175, InitialLot 0.01, MaxSpread 46, MaxSlippage 12, RSI_Period 197, BarsForCondition 26, TakeProfit 191, **StopLoss 0 (not optimised, but the EA has a StopLoss input)**, Upheaval false / MartingaleMultiplier 0, StartTime 4, EndTime 227, SecondsBeforeAfterCandleClose 291, avoid hours 12, 13, 15, 16. About 9 parameters were flagged for optimisation and several have implausible values (RSI period 197, EndTime 227 on a 0-23 clock, 291 s around candle close), the signature of a fit to one year (2026). Only the compiled `.ex5` is available, which cannot be edited or independently simulated; the EquityGuard layer is therefore the safe way to add limits, and the Guardian should be re-tested on 2024-2025 (data it was not fitted on) before any live use.
