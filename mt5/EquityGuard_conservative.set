@@ -1,0 +1,18 @@
+; EquityGuard CONSERVATIVE profile for the Guardian Plan (magic 58175). Use with the Guardian at 0.01 lot on ~$1000 (as in the tester reports).
+; Replay of the Guardian's 344 real 2026 trades: unguarded +20.7% / 21.3% max equity drawdown; with this profile +18.7% / 6.4% (two daily-loss stops fired).
+; Per-position cap is OFF on purpose: the Guardian's profit comes from holding many positions through dips (up to 31 open at once in March); closing them
+; one by one at a cap (2-6%) realised losses that otherwise recovered and cost about half the profit. The account-level stops do the protecting.
+InpMagic=58175
+InpSymbol=
+InpMaxPosLossPct=0.0
+InpMaxHoldHours=0
+InpMaxDDPct=8.0
+InpDailyLossPct=3.0
+InpDailyProfitPct=0.0
+InpLockHours=24
+InpDeletePending=true
+InpTestMode=false
+InpDeviationPoints=50
+InpAlert=true
+InpPush=false
+InpDashboard=true
