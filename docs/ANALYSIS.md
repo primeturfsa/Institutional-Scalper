@@ -92,3 +92,9 @@ Simulator reproduces 17/18 of the tester's entries and their outcomes, so struct
 * Simulator prediction for 2026-01-01 -> 2026-11-27, $1000, 0.01 lot, BE off: candidate (TP 3R, hours 12-17) 61 trades, +$226, PF 1.45, 31% win rate; TP 3R only (hours 7-20) 107 trades, +$112, PF 1.12. The candidate uses settings chosen on the same data, so treat these as optimistic.
 
 **Next:** run the candidate `.set` in the tester on the full 2026-01-01 -> 2026-11-27 period; if the report is near 61 trades / +$226 / PF ~1.45, the simulator and EA agree on the candidate too. Then forward-test on demo.
+
+## Candidate settings, full-period tester run (TP 3R, hours 12-17, BE off, $1000, 2026-01-01 -> 2026-11-27)
+**61 trades, +199.34 (+19.9%), PF 1.39, equity DD 10.76%**, 19 wins (31%), avg win +37.27 / avg loss -12.11, longest losing streak 8 (-111.81). Jan-Jul 27: 38 trades +177.5; Jul 28-Nov: 23 trades +25.0.
+* The simulator predicted 61 trades, +$226, PF 1.45, 19 wins, and +$201 / +$25 for the two sub-periods. EA and simulator agree on both the default and the candidate settings (trade counts identical).
+* Monthly P/L: +84, -62, -6, +3, +74, +62, +22, -20, -32, +20, +57. Two months below -30.
+* Caveat unchanged: the candidate settings were chosen on this same data (48-combination search), so this is in-sample. Average ~+0.27R/trade with a standard error of ~0.24 (about 1.1 sigma). **Next real test = out-of-sample data**: export XAUUSD.m M5 history from before 2025-07-02 (History Center, Max bars in chart raised to 1,000,000) and run the candidate unchanged; do not re-tune on it.
