@@ -20,12 +20,12 @@ def load(path):
     return df.reset_index(drop=True)
 
 
-def load_export(path):
+def load_export(path, point=0.01):
     """MT5 'Export Bars' tab-separated CSV with a SPREAD column (points). Returns df with column sp in USD."""
     d = pd.read_csv(path, sep='\t')
     d['t'] = pd.to_datetime(d['<DATE>'] + ' ' + d['<TIME>'], format='%Y.%m.%d %H:%M:%S')
     out = pd.DataFrame({'t': d['t'], 'o': d['<OPEN>'], 'h': d['<HIGH>'], 'l': d['<LOW>'], 'c': d['<CLOSE>'],
-                        'tv': d['<TICKVOL>'], 'sp': d['<SPREAD>'] * 0.01})
+                        'tv': d['<TICKVOL>'], 'sp': d['<SPREAD>'] * point})
     return out.reset_index(drop=True)
 
 
@@ -139,7 +139,7 @@ def run(df, P):
         sb = seq(i, 1); ss = seq(i, -1)
         rg = h[i - P['flow_bars'] + 1:i + 1] - l[i - P['flow_bars'] + 1:i + 1]
         w = tv[i - P['flow_bars'] + 1:i + 1]
-        dl = np.where(rg > 0.01, (c[i - P['flow_bars'] + 1:i + 1] - o[i - P['flow_bars'] + 1:i + 1]) / np.maximum(rg, 1e-9), 0)
+        dl = np.where(rg > P['point'], (c[i - P['flow_bars'] + 1:i + 1] - o[i - P['flow_bars'] + 1:i + 1]) / np.maximum(rg, 1e-9), 0)
         flow = (w * dl).sum() / w.sum() if w.sum() > 0 else 0
         W = P['w']
         bull = bear = 0
@@ -177,8 +177,8 @@ def run(df, P):
         # --- risk gate
         if pos is not None: continue
         if T.hour < P['start_h'] or T.hour >= P['end_h']: continue
-        if T.dayofweek == 4 and T.hour >= P['fri_h']: continue
-        if T.dayofweek >= 5: continue
+        if not P['weekend_ok'] and T.dayofweek == 4 and T.hour >= P['fri_h']: continue
+        if not P['weekend_ok'] and T.dayofweek >= 5: continue
         if (i + 1) - last_entry_i < P['cooldown']: continue
         if lock_until is not None:
             if T < lock_until: continue
@@ -232,7 +232,7 @@ DEFAULT = dict(
     w=dict(trend=30, brk=20, sweep=15, choch=20, flow=15), sl_buf=0.25, min_sl=0.8, max_sl=3.0, tp1_r=1.0, tp2_r=2.0,
     be_at_tp1=True, spread=0.25, spread_to_sl=0.12, start_h=7, end_h=20, fri_h=18, cooldown=6, daily_loss=3.0,
     max_consec=3, pause_h=4, reflect=True, reflect_n=10, reflect_pause=6, max_dd=20.0, balance=300.0, lot=0.01,
-    cap_pct=2.0, warmup=400, risk_pct=None, dd_pause_h=72, sizing='fixed', leverage=500.0, margin_use=90.0, max_lots=10.0)
+    cap_pct=2.0, warmup=400, risk_pct=None, dd_pause_h=72, sizing='fixed', point=0.01, weekend_ok=False, leverage=500.0, margin_use=90.0, max_lots=10.0)
 
 
 def summarize(tr, label=''):
