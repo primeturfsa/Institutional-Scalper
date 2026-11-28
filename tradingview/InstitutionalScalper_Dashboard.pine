@@ -1,0 +1,553 @@
+//@version=5
+// ═══════════════════════════════════════════════════════════════════════════════════════════════
+//  INSTITUTIONAL SCALPER — DASHBOARD  (TradingView companion to the MT5 EA "InstitutionalScalper")
+//  Same rules as the EA v1.1:  4 analysts vote -> bull vs bear score -> risk-gate veto -> ATR/structure stop -> 3R target.
+//  Run it on XAUUSD, 5-minute chart. Signals are computed on CLOSED bars only (no repainting); the entry is the NEXT bar's open.
+//
+//  WHAT YOU SEE
+//   • Dashboard (top-right): status, committee scores, each analyst's vote with a plain-English reason, the risk-gate checklist,
+//     and the trade plan: entry, STOP LOSS, TP1, TP2, risk-to-reward, suggested lots and $ risk.
+//   • On the chart: BUY/SELL triangles, entry / SL / TP1 / TP2 lines with red (risk) and green (reward) zones, and the result tag.
+//   • Stats panel (bottom-right): how the rules performed on the bars loaded on your chart (in R multiples).
+//  Hover any dashboard row for its tooltip. NOT financial advice: the edge is unproven, forward-test on demo first.
+// ═══════════════════════════════════════════════════════════════════════════════════════════════
+indicator("Institutional Scalper Dashboard", shorttitle="IS Dashboard", overlay=true,
+          max_lines_count=500, max_labels_count=500, max_boxes_count=500, max_bars_back=600)
+
+// ───────────────────────────── Inputs ─────────────────────────────
+gP = "1 · Profile"
+profile = input.string("Conservative", "Profile", options=["Conservative", "Balanced (more trades)", "Aggressive", "Custom"], group=gP,
+     tooltip="Conservative: 0.5% risk, must agree with the H4 trend.\nBalanced: 1% risk, H4 veto off (about 12% more trades).\nAggressive: 4% risk (deep drawdowns!).\nCustom: use the two 'custom' inputs below.")
+reqBiasIn = input.bool(true, "Custom: veto trades against the H4 trend", group=gP)
+riskIn    = input.float(0.5, "Custom: risk per trade (%)", minval=0.05, step=0.05, group=gP)
+
+gT = "2 · Time frames and session (broker SERVER time)"
+tfMid   = input.timeframe("60",  "Mid time frame (trend + breakout reference)", group=gT)
+tfBias  = input.timeframe("240", "Bias time frame (master direction)", group=gT)
+emaF    = input.int(21, "EMA fast", group=gT)
+emaS    = input.int(50, "EMA slow", group=gT)
+tz      = input.string("Europe/Athens", "Broker server time zone", group=gT, tooltip="JustMarkets servers run on Athens time (UTC+2 / UTC+3 in summer). The gold edge was found in server hours 12-17.")
+startH  = input.int(12, "Trade from hour (inclusive)", minval=0, maxval=23, group=gT)
+endH    = input.int(17, "Trade until hour (exclusive)", minval=1, maxval=24, group=gT)
+friH    = input.int(18, "No new trades on Friday after hour", minval=0, maxval=24, group=gT)
+
+gW = "3 · Analyst weights (sum 100)"
+wTrend  = input.int(30, "Trend (H4 + H1 EMA)", group=gW)
+wBrk    = input.int(20, "Breakout of previous H1 high/low", group=gW)
+wSweep  = input.int(15, "Liquidity sweep", group=gW)
+wChoch  = input.int(20, "CHoCH after the sweep", group=gW)
+wFlow   = input.int(15, "Order-flow proxy", group=gW)
+minScore = input.int(65, "Minimum winning score", group=gW)
+minGap   = input.int(30, "Minimum lead over the other side", group=gW)
+
+gS = "4 · Structure"
+pivLen    = input.int(3,  "Pivot half-width (bars)", group=gS)
+seqWin    = input.int(30, "Max bars since the sweep", group=gS)
+chochBars = input.int(8,  "Bars before the sweep that define the CHoCH level", group=gS)
+pdBars    = input.int(100, "Premium/discount range (bars)", group=gS)
+pdTol     = input.float(0.10, "Premium/discount tolerance (fraction of range)", step=0.01, group=gS)
+flowBars  = input.int(10, "Order-flow bars", group=gS)
+flowThr   = input.float(0.15, "Order-flow threshold", step=0.01, group=gS)
+
+gR = "5 · Stop, target and position size"
+atrLen   = input.int(14, "ATR length", group=gR)
+slBuf    = input.float(0.25, "Stop buffer beyond the sweep (ATR)", step=0.05, group=gR)
+minSL    = input.float(1.2, "Minimum stop distance (ATR)", step=0.1, group=gR)
+maxSL    = input.float(3.0, "Maximum stop distance (ATR): wider = skip", step=0.1, group=gR)
+tp1R     = input.float(1.0, "TP1 (R multiple): reference / optional break-even", step=0.25, group=gR)
+tp2R     = input.float(3.0, "TP2 (R multiple): final target", step=0.25, group=gR)
+cooldown = input.int(6, "Cool-down bars between signals", group=gR)
+balance  = input.float(1000.0, "Account balance ($)", minval=10, group=gR)
+valUnit  = input.float(100.0, "$ per 1.00 price move per 1.0 lot", minval=0.0001, group=gR, tooltip="XAUUSD on most brokers: 100 (0.01 lot = $1 per $1 move). EURUSD: 100000.")
+minLot   = input.float(0.01, "Minimum lot", step=0.01, group=gR)
+lotStep  = input.float(0.01, "Lot step", step=0.01, group=gR)
+capPct   = input.float(2.0, "Skip if the minimum lot risks more than (%)", step=0.5, group=gR)
+
+gD = "6 · Display"
+darkTheme = input.bool(true, "Dark theme", group=gD)
+panelPos  = input.string("Top right", "Dashboard position", options=["Top right", "Top left", "Bottom left"], group=gD)
+txtSize   = input.string("Normal", "Text size", options=["Small", "Normal", "Large"], group=gD)
+showLevels = input.bool(true, "Draw entry / SL / TP lines and zones", group=gD)
+showStats  = input.bool(true, "Show the stats panel", group=gD)
+showHelp   = input.bool(true, "Show the 'how to read this' legend", group=gD)
+extendBars = input.int(10, "Extend level lines (bars)", minval=1, group=gD)
+
+// ───────────────────────────── Profile → effective settings ─────────────────────────────
+isCons = profile == "Conservative"
+isBal  = profile == "Balanced (more trades)"
+isAgg  = profile == "Aggressive"
+reqBias = isBal ? false : (profile == "Custom" ? reqBiasIn : true)
+riskPct = isCons ? 0.5 : isBal ? 1.0 : isAgg ? 4.0 : riskIn
+
+// ───────────────────────────── Theme ─────────────────────────────
+cBG    = darkTheme ? color.new(#0B1220, 6)  : color.new(#FFFFFF, 4)
+cHead  = darkTheme ? color.new(#16223A, 0)  : color.new(#E8EEF9, 0)
+cText  = darkTheme ? #E6EDF7 : #1A2438
+cMute  = darkTheme ? #8A97AD : #5A6780
+cGood  = #26A69A
+cBad   = #EF5350
+cWarn  = #FFB300
+cInfo  = #5B9CF6
+tSizeSel = txtSize == "Small" ? size.small : txtSize == "Large" ? size.large : size.normal
+
+// ───────────────────────────── Higher-time-frame data (closed HTF bars only: no repaint) ─────────────────────────────
+[bC, bF, bS] = request.security(syminfo.tickerid, tfBias, [close[1], ta.ema(close, emaF)[1], ta.ema(close, emaS)[1]], lookahead=barmerge.lookahead_on)
+[mC, mF, mS, mH, mL] = request.security(syminfo.tickerid, tfMid, [close[1], ta.ema(close, emaF)[1], ta.ema(close, emaS)[1], high[1], low[1]], lookahead=barmerge.lookahead_on)
+
+trendOf(c, f, s) => (f > s and c > s) ? 1 : (f < s and c < s) ? -1 : 0
+tBias = trendOf(bC, bF, bS)
+tMid  = trendOf(mC, mF, mS)
+
+atr = ta.sma(ta.tr(true), atrLen)
+
+// ───────────────────────────── Analyst 2: breakout of the previous mid-TF high / low ─────────────────────────────
+brkUp = close > mH and high > high[1]
+brkDn = close < mL and low  < low[1]
+
+// ───────────────────────────── Analyst 3: liquidity sweep -> CHoCH ─────────────────────────────
+var float[] plP = array.new_float()
+var float[] phP = array.new_float()
+pl = ta.pivotlow(low, pivLen, pivLen)
+ph = ta.pivothigh(high, pivLen, pivLen)
+if not na(pl)
+    array.push(plP, pl)
+    if array.size(plP) > 12
+        array.shift(plP)
+if not na(ph)
+    array.push(phP, ph)
+    if array.size(phP) > 12
+        array.shift(phP)
+
+preHi = ta.highest(high, chochBars)[1]
+preLo = ta.lowest(low, chochBars)[1]
+
+var bool  bullSweep = false
+var int   bullSweepBar = na
+var float bullExtreme = na
+var float bullPre = na
+var bool  bullChoch = false
+var bool  bearSweep = false
+var int   bearSweepBar = na
+var float bearExtreme = na
+var float bearPre = na
+var bool  bearChoch = false
+
+if array.size(plP) > 0
+    for i = array.size(plP) - 1 to 0
+        p = array.get(plP, i)
+        if low < p
+            if close > p
+                bullSweep := true
+                bullSweepBar := bar_index
+                bullExtreme := low
+                bullPre := preHi
+                bullChoch := false
+            array.remove(plP, i)
+if array.size(phP) > 0
+    for i = array.size(phP) - 1 to 0
+        p = array.get(phP, i)
+        if high > p
+            if close < p
+                bearSweep := true
+                bearSweepBar := bar_index
+                bearExtreme := high
+                bearPre := preLo
+                bearChoch := false
+            array.remove(phP, i)
+
+if bullSweep
+    bullExtreme := math.min(bullExtreme, low)
+    if bar_index - bullSweepBar > seqWin
+        bullSweep := false
+        bullChoch := false
+    else if close > bullPre
+        bullChoch := true
+if bearSweep
+    bearExtreme := math.max(bearExtreme, high)
+    if bar_index - bearSweepBar > seqWin
+        bearSweep := false
+        bearChoch := false
+    else if close < bearPre
+        bearChoch := true
+
+// ───────────────────────────── Analyst 4: volume-weighted candle direction ─────────────────────────────
+rg   = high - low
+dlt  = rg > syminfo.mintick ? volume * (close - open) / rg : 0.0
+vsum = math.sum(volume, flowBars)
+flow = vsum > 0 ? math.sum(dlt, flowBars) / vsum : 0.0
+
+// ───────────────────────────── Committee score ─────────────────────────────
+half = int(wTrend / 2)
+bull = (tBias > 0 ? half : 0) + (tMid > 0 ? wTrend - half : 0) + (brkUp ? wBrk : 0) + (bullSweep ? wSweep : 0) + (bullSweep and bullChoch ? wChoch : 0) + (flow >= flowThr ? wFlow : 0)
+bear = (tBias < 0 ? half : 0) + (tMid < 0 ? wTrend - half : 0) + (brkDn ? wBrk : 0) + (bearSweep ? wSweep : 0) + (bearSweep and bearChoch ? wChoch : 0) + (flow <= -flowThr ? wFlow : 0)
+
+hiP  = ta.highest(high, pdBars)
+loP  = ta.lowest(low, pdBars)
+midP = (hiP + loP) / 2
+rngP = hiP - loP
+discountOK = close <= midP + pdTol * rngP
+premiumOK  = close >= midP - pdTol * rngP
+zoneTxt = close < midP - pdTol * rngP ? "DISCOUNT (buy zone)" : close > midP + pdTol * rngP ? "PREMIUM (sell zone)" : "EQUILIBRIUM"
+
+// ───────────────────────────── Risk gate (veto) ─────────────────────────────
+tClose = na(time_close) ? time + timeframe.in_seconds() * 1000 : time_close
+hr  = hour(tClose, tz)
+dow = dayofweek(tClose, tz)
+sessOK = hr >= startH and hr < endH
+friOK  = not (dow == dayofweek.friday and hr >= friH)
+wkOK   = dow != dayofweek.saturday and dow != dayofweek.sunday
+
+// ───────────────────────────── Trade state (one trade at a time) ─────────────────────────────
+var int   tDir = 0
+var float tEntry = na
+var float tSL = na
+var float tTP1 = na
+var float tTP2 = na
+var float tDist = na
+var int   pDir = 0
+var float pExtreme = na
+var float pAtr = na
+var int   lastSigBar = -1000
+var int   lastSweepUsed = -1
+var int   nWin = 0
+var int   nLoss = 0
+var float sumWinR = 0.0
+var float sumLossR = 0.0
+var string lastResult = "—"
+
+var line  lnE = na
+var line  lnS = na
+var line  lnT1 = na
+var line  lnT2 = na
+var box   bxRisk = na
+var box   bxRew = na
+var label lbE = na
+var label lbS = na
+var label lbT1 = na
+var label lbT2 = na
+
+planLevels(entry, dir, extreme, a) =>
+    float slRaw = dir > 0 ? extreme - slBuf * a : extreme + slBuf * a
+    float d = math.abs(entry - slRaw)
+    d := math.max(d, minSL * a)
+    [d, d <= maxSL * a]
+
+sizing(dist) =>
+    float lossPerLot = dist * valUnit
+    float lots = lossPerLot > 0 ? math.floor(balance * riskPct / 100.0 / lossPerLot / lotStep) * lotStep : 0.0
+    bool skip = false
+    if lots < minLot
+        float riskAtMin = minLot * lossPerLot
+        if riskAtMin <= balance * capPct / 100.0
+            lots := minLot
+        else
+            skip := true
+    float riskUsd = lots * lossPerLot
+    [lots, riskUsd, balance > 0 ? 100.0 * riskUsd / balance : 0.0, skip]
+
+// 1) resolve a pending signal at this bar's open -> becomes the live trade
+if pDir != 0 and tDir == 0
+    float e = open
+    [d, ok] = planLevels(e, pDir, pExtreme, pAtr)
+    if ok
+        tDir := pDir
+        tEntry := e
+        tDist := d
+        tSL := tDir > 0 ? e - d : e + d
+        tTP1 := tDir > 0 ? e + d * tp1R : e - d * tp1R
+        tTP2 := tDir > 0 ? e + d * tp2R : e - d * tp2R
+        if showLevels
+            line.set_y1(lnE, tEntry)
+            line.set_y2(lnE, tEntry)
+            line.set_y1(lnS, tSL)
+            line.set_y2(lnS, tSL)
+            line.set_y1(lnT1, tTP1)
+            line.set_y2(lnT1, tTP1)
+            line.set_y1(lnT2, tTP2)
+            line.set_y2(lnT2, tTP2)
+            box.set_top(bxRisk, tDir > 0 ? tEntry : tSL)
+            box.set_bottom(bxRisk, tDir > 0 ? tSL : tEntry)
+            box.set_top(bxRew, tDir > 0 ? tTP2 : tEntry)
+            box.set_bottom(bxRew, tDir > 0 ? tEntry : tTP2)
+            label.set_xy(lbE, bar_index, tEntry)
+            label.set_text(lbE, "ENTRY " + str.tostring(tEntry, format.mintick))
+            label.set_xy(lbS, bar_index, tSL)
+            label.set_text(lbS, "STOP " + str.tostring(tSL, format.mintick))
+            label.set_xy(lbT1, bar_index, tTP1)
+            label.set_text(lbT1, "TP1 " + str.tostring(tTP1, format.mintick) + " (" + str.tostring(tp1R, "#.##") + "R)")
+            label.set_xy(lbT2, bar_index, tTP2)
+            label.set_text(lbT2, "TP2 " + str.tostring(tTP2, format.mintick) + " (" + str.tostring(tp2R, "#.##") + "R)")
+    else
+        if showLevels
+            line.delete(lnE)
+            line.delete(lnS)
+            line.delete(lnT1)
+            line.delete(lnT2)
+            box.delete(bxRisk)
+            box.delete(bxRew)
+            label.delete(lbE)
+            label.delete(lbS)
+            label.delete(lbT1)
+            label.delete(lbT2)
+        lastResult := "skipped (stop wider than " + str.tostring(maxSL, "#.#") + " ATR)"
+    pDir := 0
+
+// 2) manage the live trade on this bar (stop is checked first: conservative)
+bool closedNow = false
+if tDir != 0
+    bool hitSL = tDir > 0 ? low <= tSL : high >= tSL
+    bool hitTP = tDir > 0 ? high >= tTP2 : low <= tTP2
+    if hitSL or hitTP
+        closedNow := true
+        if hitSL
+            nLoss += 1
+            sumLossR += -1.0
+            lastResult := "STOP −1.00R"
+        else
+            nWin += 1
+            sumWinR += tp2R
+            lastResult := "TARGET +" + str.tostring(tp2R, "#.##") + "R"
+        if showLevels
+            color rc = hitSL ? cBad : cGood
+            line.set_x2(lnE, bar_index)
+            line.set_x2(lnS, bar_index)
+            line.set_x2(lnT1, bar_index)
+            line.set_x2(lnT2, bar_index)
+            box.set_right(bxRisk, bar_index)
+            box.set_right(bxRew, bar_index)
+            label.set_text(lbT2, (hitSL ? "✖ STOPPED " : "✔ TARGET ") + str.tostring(hitSL ? tSL : tTP2, format.mintick))
+            label.set_color(lbT2, rc)
+        tDir := 0
+    else if showLevels
+        line.set_x2(lnE, bar_index + extendBars)
+        line.set_x2(lnS, bar_index + extendBars)
+        line.set_x2(lnT1, bar_index + extendBars)
+        line.set_x2(lnT2, bar_index + extendBars)
+        box.set_right(bxRisk, bar_index + extendBars)
+        box.set_right(bxRew, bar_index + extendBars)
+        label.set_x(lbE, bar_index + extendBars)
+        label.set_x(lbS, bar_index + extendBars)
+        label.set_x(lbT1, bar_index + extendBars)
+        label.set_x(lbT2, bar_index + extendBars)
+
+// ───────────────────────────── Decision on this closed bar ─────────────────────────────
+canLong  = bull >= minScore and bull - bear >= minGap
+canShort = bear >= minScore and bear - bull >= minGap
+dirNow   = canLong ? 1 : canShort ? -1 : 0
+seqOK    = dirNow > 0 ? (bullSweep and bullChoch) : dirNow < 0 ? (bearSweep and bearChoch) : false
+biasOK   = not reqBias or (dirNow > 0 ? tBias > 0 : dirNow < 0 ? tBias < 0 : true)
+pdOK     = dirNow > 0 ? discountOK : dirNow < 0 ? premiumOK : true
+sweepId  = dirNow > 0 ? bullSweepBar : dirNow < 0 ? bearSweepBar : na
+freshOK  = na(sweepId) or sweepId != lastSweepUsed
+extremeN = dirNow > 0 ? bullExtreme : bearExtreme
+coolOK   = bar_index - lastSigBar >= cooldown
+idleOK   = tDir == 0 and pDir == 0
+gateOK   = sessOK and friOK and wkOK and coolOK and idleOK
+
+[dEst, widthOK] = planLevels(close, dirNow == 0 ? 1 : dirNow, na(extremeN) ? close : extremeN, na(atr) ? 0.0 : atr)
+[lotsEst, riskEst, riskPctEst, skipLot] = sizing(dEst)
+
+bool go = barstate.isconfirmed and dirNow != 0 and seqOK and biasOK and pdOK and freshOK and gateOK and widthOK and not skipLot and not na(atr)
+
+if go
+    pDir := dirNow
+    pExtreme := extremeN
+    pAtr := atr
+    lastSigBar := bar_index
+    lastSweepUsed := sweepId
+    if showLevels
+        float e0 = close
+        float sl0 = dirNow > 0 ? e0 - dEst : e0 + dEst
+        float t10 = dirNow > 0 ? e0 + dEst * tp1R : e0 - dEst * tp1R
+        float t20 = dirNow > 0 ? e0 + dEst * tp2R : e0 - dEst * tp2R
+        int xr = bar_index + extendBars
+        lnE  := line.new(bar_index, e0, xr, e0, color=cInfo, width=2)
+        lnS  := line.new(bar_index, sl0, xr, sl0, color=cBad, width=2, style=line.style_dashed)
+        lnT1 := line.new(bar_index, t10, xr, t10, color=color.new(cGood, 25), width=1, style=line.style_dotted)
+        lnT2 := line.new(bar_index, t20, xr, t20, color=cGood, width=2, style=line.style_dashed)
+        bxRisk := box.new(bar_index, dirNow > 0 ? e0 : sl0, xr, dirNow > 0 ? sl0 : e0, bgcolor=color.new(cBad, 88), border_color=color.new(cBad, 70))
+        bxRew  := box.new(bar_index, dirNow > 0 ? t20 : e0, xr, dirNow > 0 ? e0 : t20, bgcolor=color.new(cGood, 88), border_color=color.new(cGood, 70))
+        lbE  := label.new(xr, e0, "ENTRY ≈ " + str.tostring(e0, format.mintick), style=label.style_label_left, color=cInfo, textcolor=color.white, size=size.small)
+        lbS  := label.new(xr, sl0, "STOP " + str.tostring(sl0, format.mintick), style=label.style_label_left, color=cBad, textcolor=color.white, size=size.small)
+        lbT1 := label.new(xr, t10, "TP1 " + str.tostring(t10, format.mintick) + " (" + str.tostring(tp1R, "#.##") + "R)", style=label.style_label_left, color=color.new(cGood, 30), textcolor=color.white, size=size.small)
+        lbT2 := label.new(xr, t20, "TP2 " + str.tostring(t20, format.mintick) + " (" + str.tostring(tp2R, "#.##") + "R)", style=label.style_label_left, color=cGood, textcolor=color.white, size=size.small)
+
+plotshape(go and dirNow > 0, "BUY signal",  shape.triangleup,   location.belowbar, color=cGood, size=size.small, text="BUY")
+plotshape(go and dirNow < 0, "SELL signal", shape.triangledown, location.abovebar, color=cBad,  size=size.small, text="SELL")
+bgcolor(bullSweep and bullChoch ? color.new(cGood, 92) : bearSweep and bearChoch ? color.new(cBad, 92) : na)
+
+// ───────────────────────────── "Why / why not" in plain English ─────────────────────────────
+string why = ""
+if tDir != 0
+    why := "Trade is open: managing stop and target."
+else if dirNow == 0
+    why := "Committee not decisive: need " + str.tostring(minScore) + "+ points and a " + str.tostring(minGap) + "-point lead."
+else if not seqOK
+    why := "Sweep → CHoCH sequence not complete yet."
+else if not biasOK
+    why := "Against the H4 trend (veto)."
+else if not pdOK
+    why := dirNow > 0 ? "Price is in the premium: not a buy zone." : "Price is in the discount: not a sell zone."
+else if not freshOK
+    why := "This sweep was already traded."
+else if not sessOK
+    why := "Outside trading hours (" + str.tostring(startH) + ":00–" + str.tostring(endH) + ":00 server time)."
+else if not friOK
+    why := "Friday cut-off."
+else if not wkOK
+    why := "Weekend."
+else if not coolOK
+    why := "Cool-down after the last signal."
+else if not widthOK
+    why := "Stop would be wider than " + str.tostring(maxSL, "#.#") + " ATR: late entry, skipped."
+else if skipLot
+    why := "Smallest lot risks more than " + str.tostring(capPct, "#.#") + "% of the balance: skipped."
+else
+    why := "All checks passed: signal fires at bar close."
+
+// ───────────────────────────── Dashboard ─────────────────────────────
+posSel = panelPos == "Top left" ? position.top_left : panelPos == "Bottom left" ? position.bottom_left : position.top_right
+var table dash = table.new(posSel, 3, 22, bgcolor=cBG, border_color=color.new(cMute, 70), border_width=1, frame_color=color.new(cMute, 60), frame_width=1)
+var table stat = table.new(position.bottom_right, 2, 9, bgcolor=cBG, border_color=color.new(cMute, 70), border_width=1, frame_color=color.new(cMute, 60), frame_width=1)
+var table help = table.new(position.bottom_left, 1, 12, bgcolor=cBG, border_color=color.new(cMute, 70), border_width=1, frame_color=color.new(cMute, 60), frame_width=1)
+
+bar10(v) =>
+    int n = math.max(0, math.min(10, int(math.round(v / 10.0))))
+    string b = ""
+    for i = 1 to 10
+        b += i <= n ? "▰" : "▱"
+    b
+tick(ok) => ok ? "✔" : "✘"
+tcol(ok) => ok ? cGood : cBad
+trTxt(t) => t > 0 ? "UP" : t < 0 ? "DOWN" : "flat"
+
+if barstate.islast
+    string stTxt = tDir > 0 ? "LONG OPEN" : tDir < 0 ? "SHORT OPEN" : go and dirNow > 0 ? "BUY SIGNAL" : go and dirNow < 0 ? "SELL SIGNAL" : dirNow != 0 and seqOK ? "SETUP FORMING" : "WAIT"
+    color stCol = (tDir > 0 or (go and dirNow > 0)) ? cGood : (tDir < 0 or (go and dirNow < 0)) ? cBad : dirNow != 0 and seqOK ? cWarn : cMute
+    table.cell(dash, 0, 0, "INSTITUTIONAL SCALPER", text_color=cText, bgcolor=cHead, text_size=tSizeSel, text_halign=text.align_left, tooltip="Rule-based committee: 4 analysts vote, a risk gate can veto, then a plan is produced.")
+    table.cell(dash, 1, 0, profile, text_color=cMute, bgcolor=cHead, text_size=size.small, text_halign=text.align_center)
+    table.cell(dash, 2, 0, stTxt, text_color=color.white, bgcolor=stCol, text_size=tSizeSel, text_halign=text.align_center)
+
+    table.cell(dash, 0, 1, "BULL", text_color=cGood, text_size=tSizeSel, text_halign=text.align_left, tooltip="Points for a BUY. Needs the minimum score AND a lead over the bear side.")
+    table.cell(dash, 1, 1, bar10(bull), text_color=cGood, text_size=tSizeSel)
+    table.cell(dash, 2, 1, str.tostring(bull) + " / " + str.tostring(minScore), text_color=bull >= minScore ? cGood : cMute, text_size=tSizeSel, text_halign=text.align_right)
+    table.cell(dash, 0, 2, "BEAR", text_color=cBad, text_size=tSizeSel, text_halign=text.align_left, tooltip="Points for a SELL.")
+    table.cell(dash, 1, 2, bar10(bear), text_color=cBad, text_size=tSizeSel)
+    table.cell(dash, 2, 2, str.tostring(bear) + " / " + str.tostring(minScore), text_color=bear >= minScore ? cBad : cMute, text_size=tSizeSel, text_halign=text.align_right)
+
+    table.cell(dash, 0, 3, "ANALYSTS", text_color=cMute, bgcolor=cHead, text_size=size.small, text_halign=text.align_left)
+    table.cell(dash, 1, 3, "vote", text_color=cMute, bgcolor=cHead, text_size=size.small)
+    table.cell(dash, 2, 3, "meaning", text_color=cMute, bgcolor=cHead, text_size=size.small, text_halign=text.align_left)
+
+    table.cell(dash, 0, 4, "Trend H4 / H1", text_color=cText, text_size=tSizeSel, text_halign=text.align_left, tooltip="Is price above (up) or below (down) the 50 EMA with the 21 above/below it, on the closed H4 and H1 bar. Worth " + str.tostring(wTrend) + " points.")
+    table.cell(dash, 1, 4, trTxt(tBias) + " / " + trTxt(tMid), text_color=tBias > 0 and tMid > 0 ? cGood : tBias < 0 and tMid < 0 ? cBad : cWarn, text_size=tSizeSel)
+    table.cell(dash, 2, 4, tBias > 0 and tMid > 0 ? "both time frames bullish" : tBias < 0 and tMid < 0 ? "both time frames bearish" : "mixed: lower conviction", text_color=cMute, text_size=size.small, text_halign=text.align_left)
+
+    table.cell(dash, 0, 5, "Breakout", text_color=cText, text_size=tSizeSel, text_halign=text.align_left, tooltip="Closed above the previous H1 high (bullish) or below the previous H1 low (bearish) with a fresh high/low. Worth " + str.tostring(wBrk) + " points.")
+    table.cell(dash, 1, 5, brkUp ? "UP" : brkDn ? "DOWN" : "—", text_color=brkUp ? cGood : brkDn ? cBad : cMute, text_size=tSizeSel)
+    table.cell(dash, 2, 5, brkUp ? "above previous H1 high" : brkDn ? "below previous H1 low" : "inside the H1 range", text_color=cMute, text_size=size.small, text_halign=text.align_left)
+
+    table.cell(dash, 0, 6, "Liquidity sweep", text_color=cText, text_size=tSizeSel, text_halign=text.align_left, tooltip="Price wicked through a recent swing low/high (stops taken) and closed back inside. The wick extreme becomes the stop anchor. Worth " + str.tostring(wSweep) + " points.")
+    table.cell(dash, 1, 6, bullSweep ? "LOWS" : bearSweep ? "HIGHS" : "—", text_color=bullSweep ? cGood : bearSweep ? cBad : cMute, text_size=tSizeSel)
+    table.cell(dash, 2, 6, bullSweep ? "sell-side liquidity taken → bullish" : bearSweep ? "buy-side liquidity taken → bearish" : "no fresh sweep", text_color=cMute, text_size=size.small, text_halign=text.align_left)
+
+    table.cell(dash, 0, 7, "CHoCH", text_color=cText, text_size=tSizeSel, text_halign=text.align_left, tooltip="Change of character: after the sweep, price closed beyond the swing that led into it. Confirms the reversal. Worth " + str.tostring(wChoch) + " points.")
+    table.cell(dash, 1, 7, bullSweep and bullChoch ? "UP" : bearSweep and bearChoch ? "DOWN" : "—", text_color=bullSweep and bullChoch ? cGood : bearSweep and bearChoch ? cBad : cMute, text_size=tSizeSel)
+    table.cell(dash, 2, 7, (bullSweep and bullChoch) or (bearSweep and bearChoch) ? "reversal confirmed" : "waiting for confirmation", text_color=cMute, text_size=size.small, text_halign=text.align_left)
+
+    table.cell(dash, 0, 8, "Order flow", text_color=cText, text_size=tSizeSel, text_halign=text.align_left, tooltip="Volume-weighted candle direction over the last " + str.tostring(flowBars) + " bars (a proxy, not real order flow). Worth " + str.tostring(wFlow) + " points.")
+    table.cell(dash, 1, 8, str.tostring(flow, "#.##"), text_color=flow >= flowThr ? cGood : flow <= -flowThr ? cBad : cMute, text_size=tSizeSel)
+    table.cell(dash, 2, 8, flow >= flowThr ? "buyers in control" : flow <= -flowThr ? "sellers in control" : "balanced", text_color=cMute, text_size=size.small, text_halign=text.align_left)
+
+    table.cell(dash, 0, 9, "Zone", text_color=cText, text_size=tSizeSel, text_halign=text.align_left, tooltip="Where price sits in the last " + str.tostring(pdBars) + "-bar range. Buys only in discount, sells only in premium.")
+    table.cell(dash, 1, 9, zoneTxt, text_color=close < midP ? cGood : close > midP ? cBad : cMute, text_size=size.small)
+    table.cell(dash, 2, 9, "mid " + str.tostring(midP, format.mintick), text_color=cMute, text_size=size.small, text_halign=text.align_left)
+
+    table.cell(dash, 0, 10, "RISK GATE", text_color=cMute, bgcolor=cHead, text_size=size.small, text_halign=text.align_left)
+    table.cell(dash, 1, 10, "ok?", text_color=cMute, bgcolor=cHead, text_size=size.small)
+    table.cell(dash, 2, 10, "rule", text_color=cMute, bgcolor=cHead, text_size=size.small, text_halign=text.align_left)
+    table.cell(dash, 0, 11, "Session", text_color=cText, text_size=tSizeSel, text_halign=text.align_left, tooltip="The edge was found in broker-server hours " + str.tostring(startH) + "–" + str.tostring(endH) + ". Other hours dilute it.")
+    table.cell(dash, 1, 11, tick(sessOK and friOK and wkOK), text_color=tcol(sessOK and friOK and wkOK), text_size=tSizeSel)
+    table.cell(dash, 2, 11, "server " + str.format("{0,number,00}", hr) + ":xx  (window " + str.tostring(startH) + "–" + str.tostring(endH) + ")", text_color=cMute, text_size=size.small, text_halign=text.align_left)
+    table.cell(dash, 0, 12, "One trade at a time", text_color=cText, text_size=tSizeSel, text_halign=text.align_left, tooltip="No new signal while a trade is open or within the cool-down.")
+    table.cell(dash, 1, 12, tick(idleOK and coolOK), text_color=tcol(idleOK and coolOK), text_size=tSizeSel)
+    table.cell(dash, 2, 12, tDir != 0 ? "trade open" : coolOK ? "free" : "cool-down", text_color=cMute, text_size=size.small, text_halign=text.align_left)
+    table.cell(dash, 0, 13, "Stop width", text_color=cText, text_size=tSizeSel, text_halign=text.align_left, tooltip="Stop = beyond the sweep extreme + " + str.tostring(slBuf) + " ATR, at least " + str.tostring(minSL) + " ATR, skipped if wider than " + str.tostring(maxSL) + " ATR (late entry).")
+    table.cell(dash, 1, 13, tick(widthOK and not skipLot), text_color=tcol(widthOK and not skipLot), text_size=tSizeSel)
+    table.cell(dash, 2, 13, str.tostring(na(atr) ? 0.0 : dEst / math.max(atr, syminfo.mintick), "#.#") + " ATR  (max " + str.tostring(maxSL, "#.#") + ")", text_color=cMute, text_size=size.small, text_halign=text.align_left)
+
+    table.cell(dash, 0, 14, "STATUS", text_color=cText, bgcolor=cHead, text_size=size.small, text_halign=text.align_left)
+    table.cell(dash, 1, 14, "", bgcolor=cHead)
+    table.cell(dash, 2, 14, why, text_color=stCol == cMute ? cText : stCol, bgcolor=cHead, text_size=size.small, text_halign=text.align_left)
+
+    bool haveTrade = tDir != 0
+    bool showPlan = haveTrade or go
+    float pE = haveTrade ? tEntry : close
+    float pS = haveTrade ? tSL : (dirNow > 0 ? close - dEst : close + dEst)
+    float p1 = haveTrade ? tTP1 : (dirNow > 0 ? close + dEst * tp1R : close - dEst * tp1R)
+    float p2 = haveTrade ? tTP2 : (dirNow > 0 ? close + dEst * tp2R : close - dEst * tp2R)
+    float pd = haveTrade ? tDist : dEst
+    int   pdir = haveTrade ? tDir : dirNow
+    [lotsP, riskP, riskPp, skipP] = sizing(pd)
+    table.cell(dash, 0, 15, "TRADE PLAN", text_color=cMute, bgcolor=cHead, text_size=size.small, text_halign=text.align_left)
+    table.cell(dash, 1, 15, showPlan ? (pdir > 0 ? "BUY" : "SELL") : "no plan", text_color=showPlan ? (pdir > 0 ? cGood : cBad) : cMute, bgcolor=cHead, text_size=tSizeSel)
+    table.cell(dash, 2, 15, showPlan ? (haveTrade ? "live trade" : "enter at next bar open") : "waiting for a signal", text_color=cMute, bgcolor=cHead, text_size=size.small, text_halign=text.align_left)
+    table.cell(dash, 0, 16, "Entry", text_color=cText, text_size=tSizeSel, text_halign=text.align_left, tooltip="Market order at the next bar's open (shown ≈ current close until it happens).")
+    table.cell(dash, 1, 16, showPlan ? str.tostring(pE, format.mintick) : "—", text_color=cInfo, text_size=tSizeSel)
+    table.cell(dash, 2, 16, "market, next bar open", text_color=cMute, text_size=size.small, text_halign=text.align_left)
+    table.cell(dash, 0, 17, "STOP LOSS", text_color=cBad, text_size=tSizeSel, text_halign=text.align_left, tooltip="Hard stop beyond the sweep extreme. If price closes through it the setup is invalid. Never move it further away.")
+    table.cell(dash, 1, 17, showPlan ? str.tostring(pS, format.mintick) : "—", text_color=cBad, text_size=tSizeSel)
+    table.cell(dash, 2, 17, showPlan ? "−" + str.tostring(pd, format.mintick) + "  (1R)" : "beyond the sweep + buffer", text_color=cMute, text_size=size.small, text_halign=text.align_left)
+    table.cell(dash, 0, 18, "TP1", text_color=cGood, text_size=tSizeSel, text_halign=text.align_left, tooltip="Reference level at " + str.tostring(tp1R) + "R: optionally take partial profit / move the stop to break-even. The tested v1.1 rules do NOT use break-even.")
+    table.cell(dash, 1, 18, showPlan ? str.tostring(p1, format.mintick) : "—", text_color=cGood, text_size=tSizeSel)
+    table.cell(dash, 2, 18, str.tostring(tp1R, "#.##") + "R  (optional BE)", text_color=cMute, text_size=size.small, text_halign=text.align_left)
+    table.cell(dash, 0, 19, "TP2 (target)", text_color=cGood, text_size=tSizeSel, text_halign=text.align_left, tooltip="Final take-profit at " + str.tostring(tp2R) + "R. About one trade in three reaches it; the rest stop out at -1R.")
+    table.cell(dash, 1, 19, showPlan ? str.tostring(p2, format.mintick) : "—", text_color=cGood, text_size=tSizeSel)
+    table.cell(dash, 2, 19, showPlan ? "+" + str.tostring(pd * tp2R, format.mintick) + "  (" + str.tostring(tp2R, "#.##") + "R)" : "3R target", text_color=cMute, text_size=size.small, text_halign=text.align_left)
+    table.cell(dash, 0, 20, "Size / risk", text_color=cText, text_size=tSizeSel, text_halign=text.align_left, tooltip="Lots so that a stop-out loses about " + str.tostring(riskPct) + "% of the balance (rounded down; the minimum lot can raise it up to " + str.tostring(capPct) + "%).")
+    table.cell(dash, 1, 20, showPlan ? str.tostring(lotsP, "#.##") + " lots" : "—", text_color=cText, text_size=tSizeSel)
+    table.cell(dash, 2, 20, showPlan ? "risk $" + str.tostring(riskP, "#.##") + " (" + str.tostring(riskPp, "#.##") + "%)  ·  win $" + str.tostring(riskP * tp2R, "#.##") : "risk " + str.tostring(riskPct, "#.##") + "% per trade", text_color=cMute, text_size=size.small, text_halign=text.align_left)
+    table.cell(dash, 0, 21, "Last result", text_color=cMute, text_size=size.small, text_halign=text.align_left)
+    table.cell(dash, 1, 21, "")
+    table.cell(dash, 2, 21, lastResult, text_color=cText, text_size=size.small, text_halign=text.align_left)
+
+    if showStats
+        int nTr = nWin + nLoss
+        float netR = sumWinR + sumLossR
+        table.cell(stat, 0, 0, "RULE STATS (bars on chart)", text_color=cText, bgcolor=cHead, text_size=size.small, text_halign=text.align_left)
+        table.cell(stat, 1, 0, "", bgcolor=cHead)
+        table.cell(stat, 0, 1, "Closed trades", text_color=cMute, text_size=size.small, text_halign=text.align_left)
+        table.cell(stat, 1, 1, str.tostring(nTr), text_color=cText, text_size=size.small)
+        table.cell(stat, 0, 2, "Win rate", text_color=cMute, text_size=size.small, text_halign=text.align_left)
+        table.cell(stat, 1, 2, nTr > 0 ? str.tostring(100.0 * nWin / nTr, "#") + "%" : "—", text_color=cText, text_size=size.small)
+        table.cell(stat, 0, 3, "Net result", text_color=cMute, text_size=size.small, text_halign=text.align_left)
+        table.cell(stat, 1, 3, nTr > 0 ? str.tostring(netR, "#.##") + " R" : "—", text_color=netR >= 0 ? cGood : cBad, text_size=size.small)
+        table.cell(stat, 0, 4, "Avg per trade", text_color=cMute, text_size=size.small, text_halign=text.align_left)
+        table.cell(stat, 1, 4, nTr > 0 ? str.tostring(netR / nTr, "#.##") + " R" : "—", text_color=netR >= 0 ? cGood : cBad, text_size=size.small)
+        table.cell(stat, 0, 5, "Profit factor", text_color=cMute, text_size=size.small, text_halign=text.align_left)
+        table.cell(stat, 1, 5, sumLossR < 0 ? str.tostring(sumWinR / -sumLossR, "#.##") : "—", text_color=cText, text_size=size.small)
+        table.cell(stat, 0, 6, "Wins / losses", text_color=cMute, text_size=size.small, text_halign=text.align_left)
+        table.cell(stat, 1, 6, str.tostring(nWin) + " / " + str.tostring(nLoss), text_color=cText, text_size=size.small)
+        table.cell(stat, 0, 7, "Expect ~31% wins", text_color=cMute, text_size=size.small, text_halign=text.align_left, tooltip="With a 3R target, break-even needs 25% wins; the tested edge was ~31% (about +0.27R per trade, unproven).")
+        table.cell(stat, 1, 7, "≈ +0.27R", text_color=cMute, text_size=size.small)
+        table.cell(stat, 0, 8, "Spread / slippage", text_color=cMute, text_size=size.small, text_halign=text.align_left)
+        table.cell(stat, 1, 8, "not included", text_color=cWarn, text_size=size.small)
+
+    if showHelp
+        table.cell(help, 0, 0, "HOW TO READ THIS", text_color=cText, bgcolor=cHead, text_size=size.small, text_halign=text.align_left)
+        table.cell(help, 0, 1, "1. Wait for BUY/SELL SIGNAL in the status box. No signal = no trade.", text_color=cMute, text_size=size.small, text_halign=text.align_left)
+        table.cell(help, 0, 2, "2. Enter at the NEXT bar's open (market order).", text_color=cMute, text_size=size.small, text_halign=text.align_left)
+        table.cell(help, 0, 3, "3. Place the STOP LOSS first (red dashed line). It is part of the plan.", text_color=cMute, text_size=size.small, text_halign=text.align_left)
+        table.cell(help, 0, 4, "4. TP2 (green dashed) is the target; TP1 is optional partial / break-even.", text_color=cMute, text_size=size.small, text_halign=text.align_left)
+        table.cell(help, 0, 5, "5. Use the suggested lots; never risk more than the profile says.", text_color=cMute, text_size=size.small, text_halign=text.align_left)
+        table.cell(help, 0, 6, "Red zone = risk (1R). Green zone = reward (up to TP2).", text_color=cMute, text_size=size.small, text_halign=text.align_left)
+        table.cell(help, 0, 7, "Teal / red chart tint = sweep + CHoCH confirmed (bullish / bearish).", text_color=cMute, text_size=size.small, text_halign=text.align_left)
+        table.cell(help, 0, 8, "Only trade inside the session window (server hours).", text_color=cMute, text_size=size.small, text_halign=text.align_left)
+        table.cell(help, 0, 9, "~1 in 3 trades wins at 3R; losing streaks of 8-10 are normal.", text_color=cMute, text_size=size.small, text_halign=text.align_left)
+        table.cell(help, 0, 10, "Signals use closed bars: they do not repaint.", text_color=cMute, text_size=size.small, text_halign=text.align_left)
+        table.cell(help, 0, 11, "Unproven edge: demo first. Not financial advice.", text_color=cWarn, text_size=size.small, text_halign=text.align_left)
+
+// ───────────────────────────── Alerts ─────────────────────────────
+alertcondition(go and dirNow > 0, "IS BUY signal",  "Institutional Scalper BUY {{ticker}} {{interval}}: enter next bar open, see the dashboard for stop and targets")
+alertcondition(go and dirNow < 0, "IS SELL signal", "Institutional Scalper SELL {{ticker}} {{interval}}: enter next bar open, see the dashboard for stop and targets")
+alertcondition(closedNow, "IS trade closed", "Institutional Scalper trade closed on {{ticker}}")
