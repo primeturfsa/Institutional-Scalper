@@ -20,7 +20,7 @@
 //|  use a dedicated account or set InpMagic to the Guardian's magic. |
 //+------------------------------------------------------------------+
 #property copyright "Institutional-Scalper"
-#property version   "1.00"
+#property version   "1.01"
 #property strict
 
 #include <Trade\Trade.mqh>
@@ -40,6 +40,10 @@ input double InpDailyProfitPct   = 0.0;    // equity above day-start by x% -> cl
 input int    InpLockHours        = 24;     // lock length in hours (0 = until next server midnight)
 input bool   InpDeletePending    = true;   // also delete pending orders on a trigger / while locked
 
+input group "=== TESTER SELF-TEST (only works in the Strategy Tester) ==="
+input bool   InpTestMode         = false;  // opens a 0.01-lot BUY with no stop every InpTestEveryMin minutes so you can watch the guard act
+input int    InpTestEveryMin     = 60;
+
 input group "=== MISC ==="
 input int    InpDeviationPoints  = 50;
 input bool   InpAlert            = true;
@@ -51,6 +55,7 @@ string   g_gvPeak, g_gvLock, g_gvDay, g_gvDayKey;
 double   g_peak = 0, g_dayStart = 0;
 datetime g_lockUntil = 0;
 int      g_dayKey = 0;
+datetime g_lastTest = 0;
 string   g_lastReason = "-";
 
 //+------------------------------------------------------------------+
@@ -92,7 +97,8 @@ int OnInit()
 
    trade.SetDeviationInPoints(InpDeviationPoints);
    EventSetTimer(1);
-   Print("EquityGuard started. Peak equity ", DoubleToString(g_peak, 2), "; locked until ", TimeToString(g_lockUntil));
+   trade.SetExpertMagicNumber((ulong)InpMagic);
+   Print("EquityGuard started. Peak equity ", DoubleToString(g_peak, 2), "; lock: ", g_lockUntil > 0 ? "until " + TimeToString(g_lockUntil) : "none");
    return INIT_SUCCEEDED;
 }
 
@@ -166,8 +172,20 @@ void Trigger(string reason)
 }
 
 //+------------------------------------------------------------------+
+void SelfTest()
+{
+   if(!InpTestMode || !MQLInfoInteger(MQL_TESTER)) return;
+   datetime now = TimeCurrent();
+   if(now - g_lastTest < (datetime)InpTestEveryMin * 60) return;
+   if(InpSymbol != "" && InpSymbol != _Symbol) return;
+   if(AnyInScope() && g_lockUntil == 0) return;       // already holding a test position
+   g_lastTest = now;
+   if(trade.Buy(0.01, _Symbol)) Print("EquityGuard self-test: opened 0.01 BUY on ", _Symbol);
+}
+
 void Check()
 {
+   SelfTest();
    datetime now = TimeCurrent();
    double eq = AccountInfoDouble(ACCOUNT_EQUITY);
    double bal = AccountInfoDouble(ACCOUNT_BALANCE);
@@ -220,7 +238,7 @@ void Dash(double eq, bool locked)
 {
    double dd = (g_peak > 0) ? 100.0 * (g_peak - eq) / g_peak : 0;
    double dpl = (g_dayStart > 0) ? 100.0 * (eq - g_dayStart) / g_dayStart : 0;
-   Comment("EquityGuard v1.00   ", locked ? "** LOCKED until " + TimeToString(g_lockUntil) + " **" : "armed",
+   Comment("EquityGuard v1.01   ", locked ? "** LOCKED until " + TimeToString(g_lockUntil) + " **" : "armed",
            "\nScope: magic ", InpMagic == 0 ? "ALL" : (string)InpMagic, "  symbol ", InpSymbol == "" ? "ALL" : InpSymbol,
            "\nEquity ", DoubleToString(eq, 2), "   peak ", DoubleToString(g_peak, 2), "   drawdown ", DoubleToString(dd, 1), "% / limit ", DoubleToString(InpMaxDDPct, 1), "%",
            "\nToday ", DoubleToString(dpl, 2), "% / limit -", DoubleToString(InpDailyLossPct, 1), "%",
