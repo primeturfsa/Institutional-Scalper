@@ -1,0 +1,230 @@
+//+------------------------------------------------------------------+
+//| EquityGuard.mq5  v1.00                                            |
+//| Stand-alone protection EA: run it on ANY chart of the same        |
+//| account as the Guardian Plan (or any other EA, or manual trades). |
+//|                                                                   |
+//| What it adds to a no-stop-loss EA:                                |
+//|  1. Per-position loss cap   (the missing stop loss)               |
+//|  2. Optional max holding time                                     |
+//|  3. Equity drawdown stop    (from the equity high-water mark)     |
+//|  4. Daily loss stop and optional daily profit lock                |
+//|  On a trigger it closes everything in scope, deletes pending      |
+//|  orders and LOCKS: any position the other EA opens during the     |
+//|  lock is closed immediately. After the lock the peak is           |
+//|  re-baselined to the current equity.                              |
+//|                                                                   |
+//|  Limits: it cannot switch another EA off, it can only close what  |
+//|  that EA opens (spread cost each time). Reaction time is one tick |
+//|  or one second, whichever comes first; gaps can slip past a limit.|
+//|  Equity includes everything on the account, so for a clean limit  |
+//|  use a dedicated account or set InpMagic to the Guardian's magic. |
+//+------------------------------------------------------------------+
+#property copyright "Institutional-Scalper"
+#property version   "1.00"
+#property strict
+
+#include <Trade\Trade.mqh>
+
+input group "=== SCOPE ==="
+input long   InpMagic            = 0;      // 0 = guard ALL positions; otherwise only this magic number
+input string InpSymbol           = "";     // empty = all symbols
+
+input group "=== PER-POSITION PROTECTION ==="
+input double InpMaxPosLossPct    = 3.0;    // close a position when its floating loss >= x% of balance (0 = off)
+input int    InpMaxHoldHours     = 0;      // close positions older than this many hours (0 = off)
+
+input group "=== ACCOUNT EQUITY STOPS ==="
+input double InpMaxDDPct         = 10.0;   // equity below its peak by x%  -> close all + lock (0 = off)
+input double InpDailyLossPct     = 5.0;    // equity below day-start equity by x% -> close all + lock (0 = off)
+input double InpDailyProfitPct   = 0.0;    // equity above day-start by x% -> close all + lock rest of day (0 = off)
+input int    InpLockHours        = 24;     // lock length in hours (0 = until next server midnight)
+input bool   InpDeletePending    = true;   // also delete pending orders on a trigger / while locked
+
+input group "=== MISC ==="
+input int    InpDeviationPoints  = 50;
+input bool   InpAlert            = true;
+input bool   InpPush             = false;
+input bool   InpDashboard        = true;
+
+CTrade   trade;
+string   g_gvPeak, g_gvLock, g_gvDay, g_gvDayKey;
+double   g_peak = 0, g_dayStart = 0;
+datetime g_lockUntil = 0;
+int      g_dayKey = 0;
+string   g_lastReason = "-";
+
+//+------------------------------------------------------------------+
+int DayKey(datetime t)
+{
+   MqlDateTime d; TimeToStruct(t, d);
+   return d.year * 10000 + d.mon * 100 + d.day;
+}
+
+datetime NextMidnight(datetime t)
+{
+   MqlDateTime d; TimeToStruct(t, d);
+   d.hour = 0; d.min = 0; d.sec = 0;
+   return StructToTime(d) + 86400;
+}
+
+bool InScope()   // a position is currently selected
+{
+   if(InpMagic != 0 && PositionGetInteger(POSITION_MAGIC) != InpMagic) return false;
+   if(InpSymbol != "" && PositionGetString(POSITION_SYMBOL) != InpSymbol) return false;
+   return true;
+}
+
+//+------------------------------------------------------------------+
+int OnInit()
+{
+   string acc = (string)AccountInfoInteger(ACCOUNT_LOGIN);
+   g_gvPeak   = "EG_peak_" + acc;
+   g_gvLock   = "EG_lock_" + acc;
+   g_gvDay    = "EG_daystart_" + acc;
+   g_gvDayKey = "EG_daykey_" + acc;
+
+   double eq = AccountInfoDouble(ACCOUNT_EQUITY);
+   g_peak      = GlobalVariableCheck(g_gvPeak) ? GlobalVariableGet(g_gvPeak) : eq;
+   g_lockUntil = GlobalVariableCheck(g_gvLock) ? (datetime)(long)GlobalVariableGet(g_gvLock) : 0;
+   g_dayStart  = GlobalVariableCheck(g_gvDay)  ? GlobalVariableGet(g_gvDay) : eq;
+   g_dayKey    = GlobalVariableCheck(g_gvDayKey) ? (int)GlobalVariableGet(g_gvDayKey) : 0;
+   if(g_peak < eq) g_peak = eq;
+
+   trade.SetDeviationInPoints(InpDeviationPoints);
+   EventSetTimer(1);
+   Print("EquityGuard started. Peak equity ", DoubleToString(g_peak, 2), "; locked until ", TimeToString(g_lockUntil));
+   return INIT_SUCCEEDED;
+}
+
+void OnDeinit(const int reason)
+{
+   EventKillTimer();
+   Comment("");
+}
+
+void OnTick()  { Check(); }
+void OnTimer() { Check(); }
+
+//+------------------------------------------------------------------+
+void Save()
+{
+   GlobalVariableSet(g_gvPeak, g_peak);
+   GlobalVariableSet(g_gvLock, (double)(long)g_lockUntil);
+   GlobalVariableSet(g_gvDay, g_dayStart);
+   GlobalVariableSet(g_gvDayKey, (double)g_dayKey);
+}
+
+void Notify(string msg)
+{
+   Print("EquityGuard: ", msg);
+   if(InpAlert) Alert("EquityGuard: ", msg);
+   if(InpPush)  SendNotification("EquityGuard: " + msg);
+}
+
+int CloseAllInScope()
+{
+   int closed = 0;
+   for(int i = PositionsTotal() - 1; i >= 0; i--)
+   {
+      ulong tk = PositionGetTicket(i);
+      if(tk == 0 || !InScope()) continue;
+      if(trade.PositionClose(tk)) closed++;
+      else Print("EquityGuard: close failed #", tk, " ", trade.ResultRetcode(), " ", trade.ResultRetcodeDescription());
+   }
+   if(InpDeletePending)
+   {
+      for(int i = OrdersTotal() - 1; i >= 0; i--)
+      {
+         ulong ot = OrderGetTicket(i);
+         if(ot == 0) continue;
+         if(InpMagic != 0 && OrderGetInteger(ORDER_MAGIC) != InpMagic) continue;
+         if(InpSymbol != "" && OrderGetString(ORDER_SYMBOL) != InpSymbol) continue;
+         trade.OrderDelete(ot);
+      }
+   }
+   return closed;
+}
+
+bool AnyInScope()
+{
+   for(int i = PositionsTotal() - 1; i >= 0; i--)
+   {
+      ulong tk = PositionGetTicket(i);
+      if(tk != 0 && InScope()) return true;
+   }
+   return false;
+}
+
+void Trigger(string reason)
+{
+   int n = CloseAllInScope();
+   datetime now = TimeCurrent();
+   g_lockUntil = (InpLockHours > 0) ? now + (datetime)InpLockHours * 3600 : NextMidnight(now);
+   g_lastReason = reason;
+   Save();
+   Notify(reason + " - closed " + IntegerToString(n) + " position(s), locked until " + TimeToString(g_lockUntil));
+}
+
+//+------------------------------------------------------------------+
+void Check()
+{
+   datetime now = TimeCurrent();
+   double eq = AccountInfoDouble(ACCOUNT_EQUITY);
+   double bal = AccountInfoDouble(ACCOUNT_BALANCE);
+
+   // new server day -> day-start equity
+   int dk = DayKey(now);
+   if(dk != g_dayKey) { g_dayKey = dk; g_dayStart = eq; Save(); }
+
+   // locked: keep everything flat
+   if(g_lockUntil > 0)
+   {
+      if(now < g_lockUntil)
+      {
+         if(AnyInScope() || InpDeletePending) CloseAllInScope();
+         if(InpDashboard) Dash(eq, true);
+         return;
+      }
+      g_lockUntil = 0; g_peak = eq; g_dayStart = eq; Save();      // lock over: re-baseline
+      Notify("lock ended, peak re-baselined to " + DoubleToString(eq, 2));
+   }
+
+   if(eq > g_peak) { g_peak = eq; GlobalVariableSet(g_gvPeak, g_peak); }
+
+   // per-position protection
+   for(int i = PositionsTotal() - 1; i >= 0; i--)
+   {
+      ulong tk = PositionGetTicket(i);
+      if(tk == 0 || !InScope()) continue;
+      double pl = PositionGetDouble(POSITION_PROFIT) + PositionGetDouble(POSITION_SWAP);
+      if(InpMaxPosLossPct > 0 && bal > 0 && pl <= -bal * InpMaxPosLossPct / 100.0)
+      {
+         if(trade.PositionClose(tk)) Notify("position #" + (string)tk + " closed at loss cap " + DoubleToString(pl, 2));
+         continue;
+      }
+      if(InpMaxHoldHours > 0 && now - (datetime)PositionGetInteger(POSITION_TIME) >= (datetime)InpMaxHoldHours * 3600)
+      {
+         if(trade.PositionClose(tk)) Notify("position #" + (string)tk + " closed at max hold time");
+      }
+   }
+
+   // account equity stops
+   if(InpMaxDDPct > 0 && g_peak > 0 && eq <= g_peak * (1.0 - InpMaxDDPct / 100.0)) { Trigger("equity drawdown " + DoubleToString(InpMaxDDPct, 1) + "% from peak"); return; }
+   if(InpDailyLossPct > 0 && g_dayStart > 0 && eq <= g_dayStart * (1.0 - InpDailyLossPct / 100.0)) { Trigger("daily loss limit " + DoubleToString(InpDailyLossPct, 1) + "%"); return; }
+   if(InpDailyProfitPct > 0 && g_dayStart > 0 && eq >= g_dayStart * (1.0 + InpDailyProfitPct / 100.0)) { Trigger("daily profit lock +" + DoubleToString(InpDailyProfitPct, 1) + "%"); return; }
+
+   if(InpDashboard) Dash(eq, false);
+}
+
+void Dash(double eq, bool locked)
+{
+   double dd = (g_peak > 0) ? 100.0 * (g_peak - eq) / g_peak : 0;
+   double dpl = (g_dayStart > 0) ? 100.0 * (eq - g_dayStart) / g_dayStart : 0;
+   Comment("EquityGuard v1.00   ", locked ? "** LOCKED until " + TimeToString(g_lockUntil) + " **" : "armed",
+           "\nScope: magic ", InpMagic == 0 ? "ALL" : (string)InpMagic, "  symbol ", InpSymbol == "" ? "ALL" : InpSymbol,
+           "\nEquity ", DoubleToString(eq, 2), "   peak ", DoubleToString(g_peak, 2), "   drawdown ", DoubleToString(dd, 1), "% / limit ", DoubleToString(InpMaxDDPct, 1), "%",
+           "\nToday ", DoubleToString(dpl, 2), "% / limit -", DoubleToString(InpDailyLossPct, 1), "%",
+           "\nPer-position loss cap ", DoubleToString(InpMaxPosLossPct, 1), "% of balance   max hold ", InpMaxHoldHours, "h",
+           "\nLast trigger: ", g_lastReason);
+}
+//+------------------------------------------------------------------+
