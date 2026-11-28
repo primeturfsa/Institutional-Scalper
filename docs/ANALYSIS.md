@@ -59,3 +59,16 @@ Compiled and ran. Net +12.66 (+4.2%), PF 1.35, max equity DD 5.84%, **18 trades 
 * Shorts 12 trades/75% win vs longs 6/33%: gold fell ~5200 -> ~4000 in the window; not significant.
 
 v1.01 changes: `InpBreakEvenAtTP1` toggle (A/B), partial/BE acts once per position, and a **signal funnel** printed in the Journal on deinit (bars -> HTF aligned -> sweep+CHoCH -> score -> bias -> P/D -> fresh -> gate -> executed) so the binding filter is measured, not guessed.
+
+## Offline simulation on 17 months of XAUUSD M5 (tools/sim.py, 2025-07-02 -> 2026-11-27)
+Simulator reproduces 17/18 of the tester's entries and their outcomes, so structure results transfer. Constant spread 0.25, SL-first inside a bar, risk-% sizing (0.5%) so the 0.01-lot floor does not distort results.
+
+* **Default v1.01 settings: ~190 trades, expectancy ~0R (PF ~1.0), last 40% slightly negative.** The +4% from the 18-trade tester run was noise.
+* The 18-trade sample was small because of my own gates: stop > 3 ATR (544 skips) and min-lot risk > 2% of $300 (302 skips), not because signals are rare (sweep+CHoCH present on ~39% of bars).
+* Bug fixed: the equity-DD lock never released (peak never reset). Now locks 72h then re-baselines.
+* Sweep (48 combos: TP 1/1.5/2/3R x P/D on/off x bias on/off x hours 7-20/7-12/12-17; BE off). Fit on first 60%, checked on last 40%:
+  * Best: **TP 3R, hours 12-17 server, P/D on, bias on**: train +0.44R (n=64), test +0.20R (n=40).
+  * Least-fitted positive on both halves: TP 3R with default hours 7-20: +0.13R (n=120) / +0.07R (n=71).
+  * Higher TP and the 12-17 window help on both halves; shorter TP (1-1.5R) is negative on test.
+  * Caveats: 48 combos tested (selection bias), test n=40-71, constant spread, bar data. Treat as a hypothesis for forward testing, not an edge.
+* Account size: 0.01 lot risks ~$4-6 per stop on gold; 0.5% risk needs ~$1000. On $300 the 2% cap skips wide-stop setups.
