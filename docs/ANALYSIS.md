@@ -123,3 +123,19 @@ Data: broker M5 export 2024-01-02 -> 2026-11-27 (206,636 bars, overlap with earl
 * Edge shrank from +0.32R (in-sample) to +0.14R (OOS) as expected for a tuned setting. Only the 12-17 server-hour window stayed positive OOS; the same 3R target over 7-20 and the default settings were negative OOS, so the hour filter does the work (possible NY-open effect, or luck).
 * Money at stake: at 0.5% risk OOS = x1.06 (+6% in 17.5 months), in-sample x1.18; at 2% risk x1.22 / x1.83 with 24% / 22% drawdowns; at 5% risk x1.33 / x3.49 with 53% / 47% drawdowns.
 * Verdict: weak, positive but not statistically distinguishable from zero. Estimated chance the edge is real ~45%. Not a basis for live money; demo forward test only.
+
+## Optimisation round (2024-01-15 -> 2026-11-27, 206k M5 bars, split A = before 2025-07-02, B = after; judged on BOTH periods)
+**Moving the stop further out does not help.** Grid of stop buffer {0.25, 0.5, 1.0 ATR} x min stop {0.8, 1.2, 1.6} x max stop {3, 5} x target {2R, 3R} (36 runs, hours 12-17):
+* Stop buffer 0.25 beats 0.5 and 1.0 (PF A/B: 1.11/1.27 vs 1.09/1.09 vs 0.94/1.24 on grid average). Allowing stops up to 5 ATR gives more trades (276 vs 178) but lower quality on both periods (PF 0.94/1.09 vs 1.15/1.31). 3R beats 2R on both periods.
+* **Raising the minimum stop from 0.8 to 1.2 ATR helps** (plateau: 1.2 and 1.6 behave the same): A PF 1.19 -> 1.32, B PF 1.48 -> 1.48, 204 trades. Tight stops were being taken out by noise. This is "v1.1".
+**More trades by widening hours does not work.** (min stop 1.2; 12 runs of hours x premium/discount x H4-trend veto):
+| Config | n A / PF A | n B / PF B | Total n | Net R |
+|---|---|---|---|---|
+| 12-17, P/D on, bias on (v1.1) | 98 / 1.32 | 106 / 1.48 | 204 | +56 |
+| 12-17, P/D on, bias off | 111 / 1.32 | 118 / 1.32 | 229 | +51 |
+| 12-17, P/D off, bias on | 135 / 1.09 | 152 / 1.38 | 287 | +49 |
+| 11-18, P/D on, bias on | 128 / 1.00 | 126 / 1.25 | 254 | +22 |
+| 10-19, P/D on, bias on | 148 / 1.07 | 147 / 1.08 | 295 | +17 |
+Every extra hour dilutes the edge toward zero; the 12-17 window is where it lives. The only "free" extra trades come from dropping the H4-trend veto (+12% trades, same PF both periods, slightly lower avg R): the "balanced" variant. More trades without losing quality needs more markets, not looser filters.
+**Risk ladder for v1.1 (all 204 trades, ~6 trades/month)**, if the measured edge is real: 0.5% -> 1.31x / 5.9% DD; 1% -> 1.69x / 11.4%; 2% -> 2.66x / 21.7%; 4% -> 5.43x / 39.3% (bootstrap P(DD >= 50%) 43%); 6% -> 8.65x / 53.4% (P 89%). Kelly ~9%. Caveat: 36+12 further combinations were tried on data that already informed the earlier choices, so treat all of this as optimistic; real expectation is lower.
+Set files: `mt5/InstitutionalScalper_v11_{conservative,balanced_moretrades,aggressive}.set`.

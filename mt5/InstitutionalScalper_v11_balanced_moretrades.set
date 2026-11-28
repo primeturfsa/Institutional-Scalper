@@ -1,0 +1,36 @@
+; v1.1 BALANCED / MORE TRADES: H4-trend veto off. 229 trades/2.9y (~6.7/month), PF 1.32 both periods, sim max DD 14.9% at 1% risk.
+; Hours are BROKER SERVER time (JustMarkets demo). Needs EA v1.02+ (InstitutionalScalper.mq5 on main). Gold stop ~$11: min-lot floor means the
+; real risk is ~1.1% per trade on $1000 and ~3.7% on $300, whatever InpRiskPercent says. For the stated risk you need balance >= stop/risk%.
+InpMagic=770011
+InpTF_Mid=16385
+InpTF_Bias=16388
+InpRequireBiasAlign=false
+InpMinScore=65
+InpMinGap=30
+InpRequireSequence=true
+InpUsePremiumDiscount=true
+InpSLBufferATR=0.25
+InpMinSL_ATR=1.2
+InpMaxSL_ATR=3.0
+InpTP1_R=1.0
+InpTP2_R=3.0
+InpPartialPct=0
+InpBreakEvenAtTP1=false
+InpTrailATR=0
+InpLotMode=0
+InpRiskPercent=1.0
+InpHardRiskCapPct=3.0
+InpMaxLots=1.0
+InpMarginUsePct=60.0
+InpMaxSpreadToSL=0.12
+InpStartHour=12
+InpEndHour=17
+InpFridayLastHour=18
+InpMaxPositions=1
+InpCooldownBars=6
+InpDailyLossPct=3.0
+InpMaxConsecLosses=3
+InpPauseHours=4
+InpMaxEquityDDPct=25.0
+InpDDPauseHours=72
+InpUseReflection=true
