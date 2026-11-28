@@ -139,3 +139,19 @@ Data: broker M5 export 2024-01-02 -> 2026-11-27 (206,636 bars, overlap with earl
 Every extra hour dilutes the edge toward zero; the 12-17 window is where it lives. The only "free" extra trades come from dropping the H4-trend veto (+12% trades, same PF both periods, slightly lower avg R): the "balanced" variant. More trades without losing quality needs more markets, not looser filters.
 **Risk ladder for v1.1 (all 204 trades, ~6 trades/month)**, if the measured edge is real: 0.5% -> 1.31x / 5.9% DD; 1% -> 1.69x / 11.4%; 2% -> 2.66x / 21.7%; 4% -> 5.43x / 39.3% (bootstrap P(DD >= 50%) 43%); 6% -> 8.65x / 53.4% (P 89%). Kelly ~9%. Caveat: 36+12 further combinations were tried on data that already informed the earlier choices, so treat all of this as optimistic; real expectation is lower.
 Set files: `mt5/InstitutionalScalper_v11_{conservative,balanced_moretrades,aggressive}.set`.
+
+## Does the logic transfer? GBPUSD and BTCUSD M5, 2024-01 -> 2026-11 (R-model, 0.5% risk; A = before 2025-07-02, B = after)
+v1.1 settings unchanged (sweep->CHoCH, H4/H1 trend, TP 3R, min stop 1.2 ATR, hours 12-17 server) plus three hour windows per symbol (exploratory):
+| Symbol | Config | n A / PF A | n B / PF B | Total n | Net R |
+|---|---|---|---|---|---|
+| GBPUSD | v1.1 (12-17) | 70 / 0.62 | 65 / 1.06 | 135 | -19 |
+| GBPUSD | 7-12 | 76 / 0.86 | 54 / 0.86 | 130 | -14 |
+| GBPUSD | 17-22 | 41 / 0.97 | 38 / 0.80 | 79 | -7 |
+| GBPUSD | 0-24 | 183 / 0.81 | 144 / 0.86 | 327 | -43 |
+| BTCUSD | v1.1 (12-17) | 101 / 0.79 | 121 / 0.82 | 222 | -34 |
+| BTCUSD | 7-12 | 72 / 0.86 | 100 / 1.17 | 172 | +4 |
+| BTCUSD | 17-22 | 103 / 0.86 | 117 / 1.62 | 220 | +36 |
+| BTCUSD | 0-24 | 293 / 0.94 | 372 / 1.04 | 665 | -1 |
+* **No transfer.** GBPUSD loses in every window. BTCUSD loses unchanged; its 17-22 window is positive only in period B (PF 0.86 then 1.62), i.e. fails the "both halves" test and looks like a regime, not an edge.
+* Implication for gold: a structural SMC edge would usually show up at least weakly elsewhere. It does not, so the gold result is either a gold-specific session effect (12-17 server) or partly luck. Chance the gold edge is real revised from ~45% to ~35-40%.
+* "More trades from more markets" is closed for these two instruments with this logic. Untested, plausibly closer to gold: XAGUSD, US30/NAS100.
