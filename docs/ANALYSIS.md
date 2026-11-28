@@ -155,3 +155,20 @@ v1.1 settings unchanged (sweep->CHoCH, H4/H1 trend, TP 3R, min stop 1.2 ATR, hou
 * **No transfer.** GBPUSD loses in every window. BTCUSD loses unchanged; its 17-22 window is positive only in period B (PF 0.86 then 1.62), i.e. fails the "both halves" test and looks like a regime, not an edge.
 * Implication for gold: a structural SMC edge would usually show up at least weakly elsewhere. It does not, so the gold result is either a gold-specific session effect (12-17 server) or partly luck. Chance the gold edge is real revised from ~45% to ~35-40%.
 * "More trades from more markets" is closed for these two instruments with this logic. Untested, plausibly closer to gold: XAGUSD, US30/NAS100.
+
+## More markets: silver, US100, US30 and a synthetic control (v1.1 unchanged, plus 3 hour windows; A = before 2025-07-02, B = after)
+| Symbol | Config | n A / PF A | n B / PF B | Total n | Net R |
+|---|---|---|---|---|---|
+| XAGUSD | v1.1 (12-17) | 4 / 0.00 | 67 / 1.37 | 71 | +17 |
+| XAGUSD | 0-24 | 7 / 0.50 | 146 / 0.98 | 153 | -5 |
+| US100 | v1.1 (12-17) | 97 / 1.28 | 93 / 0.72 | 190 | -2 |
+| US100 | 0-24 | 222 / 0.89 | 231 / 0.79 | 453 | -57 |
+| US30 | v1.1 (12-17) | 77 / 1.28 | 100 / 1.05 | 177 | +19 |
+| US30 | 7-12 | 47 / 0.92 | 79 / 1.23 | 126 | +10 |
+| US30 | 0-24 | 188 / 1.24 | 220 / 1.00 | 408 | +32 |
+| Volatility 100 (random control) | v1.1 (12-17) | 44 / 0.67 | 90 / 1.09 | 134 | -6 |
+| Volatility 100 | 0-24 | 129 / 0.76 | 332 / 0.97 | 461 | -33 |
+* **Silver:** only 4 trades in period A because spread was >12% of the (small) stop in 2024; positive only in B. Not testable across both periods.
+* **US100:** profitable in A, loses in B: no edge. **US30:** the only instrument positive in both halves, but weak (12-17: avg R +0.11, PF ~1.15 over 177 trades, std. error ~0.14) and it fails the PF > 1.15 in both halves bar.
+* **Control:** on a synthetic random series the same logic gives PF 0.65-1.09 per half at 40-100 trades, so PF swings of +-0.3 are pure luck at these sample sizes. Gold's out-of-sample 1.19 is inside that noise band; its in-sample 1.48 is above the control's best.
+* Across all non-gold markets tested (GBPUSD, BTCUSD, XAGUSD, US100, US30, control), v1.1 12-17 nets roughly -25R in total. No portfolio of markets is supported by this data. Chance the gold edge is real stays at ~35%.
